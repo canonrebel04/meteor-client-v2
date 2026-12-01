@@ -289,6 +289,17 @@ public class GetItem extends Module {
         .build()
     );
 
+    private final Setting<baritone.api.Settings.FarmHoe> farmHoe = sgSources.add(new EnumSetting.Builder<baritone.api.Settings.FarmHoe>()
+        .name("farm-hoe").description("Hoe to acquire for planting. Auto compares acquisition costs.")
+        .defaultValue(baritone.api.Settings.FarmHoe.Auto)
+        .onChanged(value -> BaritoneAPI.getSettings().getItemFarmHoe.value = value).build()
+    );
+
+    private final Setting<Boolean> waitAllCrops = sgSources.add(new BoolSetting.Builder()
+        .name("wait-all-crops").description("Wait until every crop in the planted batch is mature before harvesting.")
+        .defaultValue(false).onChanged(value -> BaritoneAPI.getSettings().getItemWaitAllCrops.value = value).build()
+    );
+
     private final Setting<Boolean> useFishing = sgSources.add(new BoolSetting.Builder()
         .name("use-fishing")
         .description("Fish for cod / salmon / pufferfish when water is nearby.")
@@ -496,6 +507,8 @@ public class GetItem extends Module {
         s.getItemMaxDistance.value = maxDistance.get();
         s.getItemMinY.value = minY.get();
         s.getItemUseTrades.value = useTrades.get();
+        s.getItemFarmHoe.value = farmHoe.get();
+        s.getItemWaitAllCrops.value = waitAllCrops.get();
         s.getItemUseFarms.value = useFarms.get();
         s.getItemUseFishing.value = useFishing.get();
         s.getItemUseHunting.value = useHunting.get();
