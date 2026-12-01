@@ -5,6 +5,8 @@
 
 package meteordevelopment.meteorclient.systems.hud.elements;
 
+import baritone.api.BaritoneAPI;
+import meteordevelopment.meteorclient.pathing.BaritoneUtils;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.ColorSetting;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
@@ -89,18 +91,7 @@ public class DiagnosticHud extends HudElement {
                 lines.add(new String[]{"#combat why: ", "off"});
             }
 
-            String path = "idle";
-            try {
-                var bt = baritone.api.BaritoneAPI.getProvider().getPrimaryBaritone();
-                var exec = bt.getPathingBehavior().getCurrent();
-                if (exec != null && exec.getPath() != null) {
-                    path = exec.getPosition() + " / " + exec.getPath().length();
-                    var goal = bt.getPathingBehavior().getGoal();
-                    if (goal != null) path += " -> " + goal;
-                }
-            } catch (Throwable ignored) {
-            }
-            lines.add(new String[]{"#movedebug: ", path});
+            lines.add(new String[]{"#movedebug: ", pathStatus()});
 
             GetItem get = Modules.get().get(GetItem.class);
             if (get != null && get.isActive()) {
@@ -121,6 +112,21 @@ public class DiagnosticHud extends HudElement {
             curY += lineH + 2;
         }
         setSize(maxWidth, Math.max(lineH, curY - y - 2));
+    }
+
+    private static String pathStatus() {
+        if (!BaritoneUtils.IS_AVAILABLE) return "Baritone unavailable";
+
+        var pathing = BaritoneAPI.getProvider().getPrimaryBaritone().getPathingBehavior();
+        var executor = pathing.getCurrent();
+        String status;
+        if (executor != null) {
+            status = (pathing.isPathing() ? "" : "paused ") + executor.getPosition() + " / " + executor.getPath().length();
+        } else if (pathing.getInProgress().isPresent()) {
+            status = "calculating";
+        } else return "idle";
+        var goal = pathing.getGoal();
+        return clip(goal == null ? status : status + " -> " + goal, 96);
     }
 
     private static String clip(String s, int max) {
