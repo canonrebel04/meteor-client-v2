@@ -8,10 +8,13 @@ package meteordevelopment.meteorclient.commands.commands;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import java.util.Locale;
 import meteordevelopment.meteorclient.commands.Command;
+import meteordevelopment.meteorclient.settings.Setting;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.meteorclient.systems.modules.combat.CombatBrainModule;
 import meteordevelopment.meteorclient.systems.modules.combat.CombatMode;
+import meteordevelopment.meteorclient.systems.modules.combat.tactics.MeleeTiming;
 import net.minecraft.client.multiplayer.ClientSuggestionProvider;
 
 public class CombatBrainCommand extends Command {
@@ -21,6 +24,16 @@ public class CombatBrainCommand extends Command {
 
     @Override
     public void build(LiteralArgumentBuilder<ClientSuggestionProvider> builder) {
+        var presets = literal("preset").executes(_ -> {
+            info("Presets: sword, crystal, mace. Stop Combat Brain before applying a preset.");
+            return SINGLE_SUCCESS;
+        });
+        for (CombatKitPreset preset : CombatKitPreset.values()) {
+            String name = preset.name().toLowerCase(Locale.ROOT);
+            presets.then(literal(name).executes(_ -> applyPreset(preset, name)));
+        }
+        builder.then(presets);
+
         builder
             // .combat-brain - toggle module
             .executes(context -> {
@@ -359,5 +372,37 @@ public class CombatBrainCommand extends Command {
                     return SINGLE_SUCCESS;
                 })
             );
+    }
+
+    private int applyPreset(CombatKitPreset preset, String name) {
+        var server = mc.getSingleplayerServer();
+        if (server == null || server.isPublished()) {
+            error("Combat presets require a private singleplayer world.");
+            return 0;
+        }
+        CombatBrainModule brain = Modules.get().get(CombatBrainModule.class);
+        if (brain == null || brain.isActive()) {
+            error("Stop Combat Brain before applying a preset.");
+            return 0;
+        }
+        Setting<MeleeTiming.Tap> tap = brain.settings.get("knockback-tap", MeleeTiming.Tap.class);
+        Setting<Boolean> legacyTap = brain.settings.get("w-tap-sprint-reset", Boolean.class);
+        Setting<Boolean> explosiveOffense = brain.settings.get("explosive-offense", Boolean.class);
+        Setting<Boolean> crystal = brain.settings.get("crystal", Boolean.class);
+        Setting<Boolean> maceLaunch = brain.settings.get("mace-launch", Boolean.class);
+        Setting<Boolean> weaponArbiter = brain.settings.get("weapon-arbiter", Boolean.class);
+        if (tap == null || legacyTap == null || explosiveOffense == null || crystal == null
+            || maceLaunch == null || weaponArbiter == null) {
+            error("Combat Brain preset settings unavailable.");
+            return 0;
+        }
+        tap.set(preset.tap);
+        legacyTap.set(false);
+        explosiveOffense.set(preset.explosives);
+        crystal.set(preset.explosives);
+        maceLaunch.set(preset.maceLaunch);
+        weaponArbiter.set(true);
+        info("Applied %s preset. Combat Brain is still off.", name);
+        return SINGLE_SUCCESS;
     }
 }
