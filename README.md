@@ -19,6 +19,8 @@
 
 ## Usage
 
+See [Bot workflows](docs/bot-workflows.md) for Combat Brain presets, build capture, mining, trading, Elytra, and pearl alerts.
+
 ### Building
 - Use Azul Zulu JDK 25, including its `jmods` directory.
 - Build the matching Baritone checkout and publish its Fabric API-preserving runtime locally before building Meteor:

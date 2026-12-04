@@ -43,8 +43,11 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
 
 public class PearlPredict extends Module {
     public enum TrapMode {
@@ -59,6 +62,13 @@ public class PearlPredict extends Module {
     private final Setting<Boolean> includeSelf = sgGeneral.add(new BoolSetting.Builder()
         .name("include-self")
         .description("Also predicts and renders ender pearls thrown by you.")
+        .defaultValue(false)
+        .build()
+    );
+
+    private final Setting<Boolean> alertNearby = sgGeneral.add(new BoolSetting.Builder()
+        .name("alert-nearby")
+        .description("Warn once when another player's pearl is about to hit near you.")
         .defaultValue(false)
         .build()
     );
@@ -163,6 +173,8 @@ public class PearlPredict extends Module {
 
     private final ProjectileEntitySimulator simulator = new ProjectileEntitySimulator();
     private final List<PredictedPearl> predictions = new ArrayList<>();
+    private final PearlLandingAlert landingAlert = new PearlLandingAlert();
+    private final Set<UUID> visiblePearls = new HashSet<>();
     private final Vector3d textPos = new Vector3d();
     private BlockPos lastInterceptGoal;
 
@@ -173,13 +185,17 @@ public class PearlPredict extends Module {
     @Override
     public void onDeactivate() {
         predictions.clear();
+        visiblePearls.clear();
+        landingAlert.retainVisible(visiblePearls);
         lastInterceptGoal = null;
     }
 
     @EventHandler
     private void onTick(TickEvent.Pre event) {
+        visiblePearls.clear();
         if (!PlayerUtils.isAlive() || mc.level == null) {
             predictions.clear();
+            landingAlert.retainVisible(visiblePearls);
             return;
         }
 
@@ -190,12 +206,18 @@ public class PearlPredict extends Module {
         for (Entity entity : mc.level.entitiesForRendering()) {
             if (!(entity instanceof ThrownEnderpearl pearl) || !pearl.isAlive()) continue;
 
+            if (alertNearby.get()) visiblePearls.add(pearl.getUUID());
             Entity owner = pearl.getOwner();
             if (!includeSelf.get() && owner == mc.player) continue;
 
             PredictedPearl pred = simulatePearl(pearl, owner);
             if (pred == null) continue;
             predictions.add(pred);
+            if (alertNearby.get() && landingAlert.shouldAlert(pearl.getUUID(), owner instanceof Player && pred.hostile,
+                pred.blockImpact, pred.ticksToImpact,
+                PlayerUtils.squaredDistanceTo(pred.landingPos.x, pred.landingPos.y, pred.landingPos.z))) {
+                warning("Incoming pearl from %s", pred.ownerName);
+            }
 
             if (!pred.hostile) continue;
 
@@ -212,6 +234,7 @@ public class PearlPredict extends Module {
             }
         }
 
+        landingAlert.retainVisible(visiblePearls);
         if (baritoneIntercept.get() && interceptCandidate != null) {
             BlockPos targetBlock = interceptCandidate.landingBlock;
             if (lastInterceptGoal == null || lastInterceptGoal.distSqr(targetBlock) > 4.0) {
@@ -236,6 +259,7 @@ public class PearlPredict extends Module {
         Vec3 landingPos = null;
         BlockPos landingBlock = null;
         int impactTicks = 0;
+        boolean blockImpact = false;
 
         int maxSteps = maxSimulationSteps.get();
         for (int i = 1; i <= maxSteps; i++) {
@@ -244,6 +268,7 @@ public class PearlPredict extends Module {
             if (hit != null && hit.getType() != HitResult.Type.MISS) {
                 landingPos = hit.getLocation();
                 if (hit instanceof BlockHitResult bhr) {
+                    blockImpact = true;
                     BlockPos offsetPos = bhr.getBlockPos().relative(bhr.getDirection());
                     landingBlock = mc.level.getBlockState(offsetPos).canBeReplaced() ? offsetPos : bhr.getBlockPos();
                 } else {
@@ -270,7 +295,7 @@ public class PearlPredict extends Module {
 
         boolean hostile = owner == null || (owner != mc.player && (!(owner instanceof Player p) || Friends.get().shouldAttack(p)));
         String ownerName = owner != null ? owner.getName().getString() : "Pearl";
-        return new PredictedPearl(path, landingPos, landingBlock, impactTicks, hostile, ownerName);
+        return new PredictedPearl(path, landingPos, landingBlock, impactTicks, hostile, ownerName, blockImpact);
     }
 
     private void tryTrapLanding(BlockPos landingBlock) {
@@ -338,6 +363,7 @@ public class PearlPredict extends Module {
         BlockPos landingBlock,
         int ticksToImpact,
         boolean hostile,
-        String ownerName
+        String ownerName,
+        boolean blockImpact
     ) {}
 }
