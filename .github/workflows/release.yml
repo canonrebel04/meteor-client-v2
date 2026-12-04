@@ -1,7 +1,6 @@
 name: Release
 
-# Builds a matching Meteor + Baritone pair and publishes a GitHub release with
-# exactly two drop-in jars (Meteor + Baritone api-fabric) and SHA256SUMS.
+# Builds against matching Baritone, then publishes only Meteor and SHA256SUMS.
 #
 # Cut a release either by:
 #   git tag v2.5.0 && git push origin v2.5.0
@@ -19,7 +18,7 @@ on:
         required: true
         type: string
       baritone-ref:
-        description: "canonrebel04/baritone-v2 branch, tag, or commit to bundle"
+        description: "canonrebel04/baritone-v2 branch, tag, or commit to build against"
         required: false
         default: "26.3"
         type: string
@@ -65,10 +64,9 @@ jobs:
         shell: bash
         env:
           METEOR_JAR: ${{ steps.build.outputs.meteor-jar }}
-          BARITONE_JAR: ${{ steps.build.outputs.baritone-jar }}
         run: |
           mkdir release
-          cp "$METEOR_JAR" "$BARITONE_JAR" release/
+          cp "$METEOR_JAR" release/
           (cd release && sha256sum -- *.jar > SHA256SUMS)
           ls -la release
           cat release/SHA256SUMS
@@ -85,7 +83,7 @@ jobs:
           FAPI: ${{ steps.build.outputs.fabric-api-version }}
         run: |
           cat > notes.md <<NOTES
-          Matching Meteor + Baritone build. Drop **both** jars into your \`mods\` folder (Baritone is not bundled inside Meteor).
+          Install this Meteor jar and the matching [Baritone API-Fabric jar](https://github.com/canonrebel04/baritone-v2/releases/tag/v${BARITONE_VERSION}) in your \`mods\` folder. Baritone is released separately.
 
           | | |
           |---|---|
