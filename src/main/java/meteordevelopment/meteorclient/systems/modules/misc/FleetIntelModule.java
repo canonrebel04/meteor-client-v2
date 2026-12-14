@@ -166,6 +166,9 @@ public class FleetIntelModule extends Module {
     }
 
     private void onNewSighting(FleetContact contact) {
+        meteordevelopment.meteorclient.systems.modules.combat.search.SearchIntel.get().publishPoint("fleet:" + contact.name,
+            meteordevelopment.meteorclient.systems.modules.combat.search.SearchIntel.Kind.FLEET,
+            contact.x, contact.y, contact.z, 16, null, contact.name);
         if (alerts.get()) {
             String held = contact.held.isEmpty() ? "" : " holding " + contact.held;
             String hp = contact.health >= 0 ? String.format(" [%.0f hp]", contact.health) : "";

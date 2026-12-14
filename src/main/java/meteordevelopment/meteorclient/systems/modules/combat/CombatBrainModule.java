@@ -25,6 +25,7 @@ import meteordevelopment.meteorclient.systems.modules.combat.model.RespawnPolicy
 import meteordevelopment.meteorclient.systems.modules.combat.model.VerdictGate;
 import meteordevelopment.meteorclient.systems.modules.combat.model.WeaponKind;
 import baritone.api.BaritoneAPI;
+import meteordevelopment.meteorclient.systems.modules.combat.search.SearchController;
 import baritone.api.process.IRestockProcess;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
@@ -79,7 +80,9 @@ public class CombatBrainModule extends Module {
         HEALING,
         FLEEING,
         EMERGENCY_HOLE,  // Navigate to nearest safe 1x1 hole then surround
-        EMERGENCY_LOG
+        EMERGENCY_LOG,
+        SEARCHING,       // search-when-idle: pursuing intel / wandering (Baritone driven)
+        LOCATING         // search-when-idle: strafing to triangulate a Locator Bar bearing
     }
 
     public enum EmergencyMode {
@@ -1078,6 +1081,277 @@ public class CombatBrainModule extends Module {
         .build()
     );
 
+    // --- Search (search-when-idle). Everything here is OFF unless search-when-idle is enabled. ---
+    private final SettingGroup sgSearch = settings.createGroup("Search");
+
+    private final Setting<Boolean> searchWhenIdle = sgSearch.add(new BoolSetting.Builder()
+        .name("search-when-idle")
+        .description("When no target is around, actively search for players (Locator Bar, sightings, logouts, fleet, bases) and wander. Off = free control while idle.")
+        .defaultValue(false)
+        .build()
+    );
+
+    private final Setting<Integer> searchStartDelay = sgSearch.add(new IntSetting.Builder()
+        .name("search-start-delay")
+        .description("Ticks without a target (and without manual input) before searching starts.")
+        .defaultValue(100)
+        .range(0, 2400)
+        .sliderRange(0, 600)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Boolean> searchLocator = sgSearch.add(new BoolSetting.Builder()
+        .name("search-locator")
+        .description("Use Locator Bar waypoints (exact / chunk / bearing).")
+        .defaultValue(true)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Boolean> searchSightings = sgSearch.add(new BoolSetting.Builder()
+        .name("search-sightings")
+        .description("Use players the client has tracked (last known positions).")
+        .defaultValue(true)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Boolean> searchLogouts = sgSearch.add(new BoolSetting.Builder()
+        .name("search-logouts")
+        .description("Use LogoutSpots positions (low priority).")
+        .defaultValue(true)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Boolean> searchFleet = sgSearch.add(new BoolSetting.Builder()
+        .name("search-fleet")
+        .description("Use FleetIntel scout sightings.")
+        .defaultValue(true)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Boolean> searchBases = sgSearch.add(new BoolSetting.Builder()
+        .name("search-bases")
+        .description("Use BaseFinder / StashFinder hits (lowest priority).")
+        .defaultValue(true)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Boolean> searchWander = sgSearch.add(new BoolSetting.Builder()
+        .name("wander-fallback")
+        .description("With no leads, wander to random spots around where search started (Wurst AntiAFK style).")
+        .defaultValue(true)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Integer> wanderRadius = sgSearch.add(new IntSetting.Builder()
+        .name("wander-radius")
+        .description("Radius around the search start point for random wander goals.")
+        .defaultValue(96)
+        .range(8, 1024)
+        .sliderRange(16, 512)
+        .visible(() -> searchWhenIdle.get() && searchWander.get())
+        .build()
+    );
+
+    private final Setting<Double> wanderWait = sgSearch.add(new DoubleSetting.Builder()
+        .name("wander-wait")
+        .description("Seconds to wait at each wander spot.")
+        .defaultValue(2.5)
+        .range(0, 60)
+        .sliderRange(0, 20)
+        .visible(() -> searchWhenIdle.get() && searchWander.get())
+        .build()
+    );
+
+    private final Setting<Double> wanderWaitRandom = sgSearch.add(new DoubleSetting.Builder()
+        .name("wander-wait-random")
+        .description("Random +/- seconds added to wander-wait.")
+        .defaultValue(0.5)
+        .range(0, 60)
+        .sliderRange(0, 10)
+        .visible(() -> searchWhenIdle.get() && searchWander.get())
+        .build()
+    );
+
+    private final Setting<Integer> searchMaxRadius = sgSearch.add(new IntSetting.Builder()
+        .name("search-max-radius")
+        .description("Ignore point leads farther than this many blocks.")
+        .defaultValue(2000)
+        .range(64, 30000)
+        .sliderRange(128, 5000)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Integer> resumeAfterInput = sgSearch.add(new IntSetting.Builder()
+        .name("resume-after-input")
+        .description("Ticks without manual input before search (re)starts. Any movement/jump/sneak/attack/use input stops it instantly.")
+        .defaultValue(200)
+        .range(20, 12000)
+        .sliderRange(20, 1200)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<SearchController.Triangulate> searchTriangulate = sgSearch.add(new EnumSetting.Builder<SearchController.Triangulate>()
+        .name("triangulate")
+        .description("Off: ignore bearings. Opportunistic: follow bearings, fix from natural movement. Active: also strafe sideways to fix bearings.")
+        .defaultValue(SearchController.Triangulate.Opportunistic)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Integer> searchStrafeBaseline = sgSearch.add(new IntSetting.Builder()
+        .name("strafe-baseline")
+        .description("Sideways strafe distance for active triangulation.")
+        .defaultValue(64)
+        .range(16, 512)
+        .sliderRange(16, 256)
+        .visible(() -> searchWhenIdle.get() && searchTriangulate.get() == SearchController.Triangulate.Active)
+        .build()
+    );
+
+    private final Setting<Boolean> useElytraSearch = sgSearch.add(new BoolSetting.Builder()
+        .name("use-elytra-search")
+        .description("Use Baritone elytra for search legs over 500 blocks when already gliding.")
+        .defaultValue(false)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Double> searchHealthFloor = sgSearch.add(new DoubleSetting.Builder()
+        .name("search-health-floor")
+        .description("Don't search below this health (+absorption).")
+        .defaultValue(14)
+        .range(1, 40)
+        .sliderRange(1, 36)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Boolean> searchRequireTotem = sgSearch.add(new BoolSetting.Builder()
+        .name("search-require-totem")
+        .description("Only search while carrying a totem.")
+        .defaultValue(false)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Boolean> avoidNetherRoof = sgSearch.add(new BoolSetting.Builder()
+        .name("avoid-nether-roof")
+        .description("Don't search while on the nether roof.")
+        .defaultValue(true)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final Setting<Boolean> announceSearch = sgSearch.add(new BoolSetting.Builder()
+        .name("announce-search")
+        .description("Chat line when search switches lead or stops.")
+        .defaultValue(true)
+        .visible(searchWhenIdle::get)
+        .build()
+    );
+
+    private final SearchController searchController = new SearchController(m -> info("%s", m));
+
+    private SearchController.Config searchConfig() {
+        return new SearchController.Config(searchLocator.get(), searchSightings.get(), searchLogouts.get(), searchFleet.get(),
+            searchBases.get(), searchWander.get(), wanderRadius.get(), wanderWait.get(), wanderWaitRandom.get(),
+            searchMaxRadius.get(), resumeAfterInput.get(), searchTriangulate.get(), searchStrafeBaseline.get(),
+            useElytraSearch.get(), searchHealthFloor.get(), searchRequireTotem.get(), avoidNetherRoof.get(),
+            announceSearch.get(), name -> Friends.get().get(name) != null);
+    }
+
+    public SearchController searchController() {
+        return searchController;
+    }
+
+    public boolean isSearchEnabled() {
+        return searchWhenIdle.get();
+    }
+
+    public void setSearchEnabled(boolean on) {
+        searchWhenIdle.set(on);
+        if (!on && searchController.isActive()) {
+            searchController.stop();
+            if (state == BrainState.SEARCHING || state == BrainState.LOCATING) transitionTo(BrainState.SCANNING);
+        }
+    }
+
+    /** Real key / mouse input from the user: hand control back immediately (search-when-idle). */
+    @EventHandler
+    private void onSearchKey(meteordevelopment.meteorclient.events.meteor.KeyInputEvent event) {
+        if (event.action != meteordevelopment.meteorclient.utils.misc.input.KeyAction.Press || mc.gui.screen() != null) return;
+        if (isManualControlKey(event.input)) onManualInput();
+    }
+
+    @EventHandler
+    private void onSearchMouse(meteordevelopment.meteorclient.events.meteor.MouseClickEvent event) {
+        if (event.action != meteordevelopment.meteorclient.utils.misc.input.KeyAction.Press || mc.gui.screen() != null) return;
+        var o = mc.options;
+        if (o.keyAttack.matchesMouse(event.click) || o.keyUse.matchesMouse(event.click) || o.keyUp.matchesMouse(event.click)
+            || o.keyDown.matchesMouse(event.click) || o.keyLeft.matchesMouse(event.click) || o.keyRight.matchesMouse(event.click)
+            || o.keyJump.matchesMouse(event.click) || o.keyShift.matchesMouse(event.click)) onManualInput();
+    }
+
+    private boolean isManualControlKey(net.minecraft.client.input.KeyEvent input) {
+        var o = mc.options;
+        return o.keyUp.matches(input) || o.keyDown.matches(input) || o.keyLeft.matches(input) || o.keyRight.matches(input)
+            || o.keyJump.matches(input) || o.keyShift.matches(input) || o.keyAttack.matches(input) || o.keyUse.matches(input);
+    }
+
+    private void onManualInput() {
+        searchController.noteInput(tickCounter);
+        if (state == BrainState.SEARCHING || state == BrainState.LOCATING) {
+            if (announceSearch.get()) info("Search paused: manual control.");
+            transitionTo(BrainState.SCANNING);
+        }
+    }
+
+    /** Held movement keys (Baritone never presses these, so a held key means the user is steering). */
+    private boolean movementKeysHeld() {
+        if (mc.gui.screen() != null) return false;
+        var o = mc.options;
+        return o.keyUp.isDown() || o.keyDown.isDown() || o.keyLeft.isDown() || o.keyRight.isDown();
+    }
+
+    private void tickSearchState(float health, int totems) {
+        if (!searchWhenIdle.get()) {
+            transitionTo(BrainState.SCANNING);
+            return;
+        }
+        if (movementKeysHeld()) {
+            onManualInput();
+            return;
+        }
+        SearchController.Result res = searchController.tick(searchConfig(), tickCounter, health, totems);
+        if (res == SearchController.Result.STOP) {
+            transitionTo(BrainState.SCANNING);
+            return;
+        }
+        BrainState want = searchController.isLocating() ? BrainState.LOCATING : BrainState.SEARCHING;
+        if (want != state) {
+            state = want; // swap without exit/enter hooks: the controller owns Baritone across both
+            stateTimer = 0;
+        }
+    }
+
+    /** Feeds live tracked players into SearchIntel (sightings) while search is enabled. */
+    private void feedSightings() {
+        if (mc.level == null || mc.player == null) return;
+        for (Player p : mc.level.players()) {
+            if (p == mc.player || p.isRemoved() || AntiBot.shouldIgnore(p) || Friends.get().isFriend(p)) continue;
+            meteordevelopment.meteorclient.systems.modules.combat.search.SearchIntel.get().publishSighting(p);
+        }
+    }
+
     private final CombatTactics tactics = new CombatTactics();
 
     private CombatTactics.Config tacticsConfig() {
@@ -1283,6 +1557,7 @@ public class CombatBrainModule extends Module {
         tactics.reset();
         regearController.cancel();
         if (learnOpponents.get()) opponentTracker.save();
+        searchController.stop();
         if (combatPathManager != null) combatPathManager.stop();
         if (followController != null) followController.stop();
         if (tacticalPositioner != null) tacticalPositioner.stop();
@@ -2004,6 +2279,7 @@ public class CombatBrainModule extends Module {
             escapeController.samplePursuit(currentTarget, tickCounter);
         }
         opponentTracker.endTick(tickCounter);
+        if (searchWhenIdle.get() && passCounter % 5 == 0) feedSightings();
         maybeStartRegear();
 
         // Track combat interactions for targetFriendly
@@ -2031,7 +2307,27 @@ public class CombatBrainModule extends Module {
                 if (currentTarget == null) currentTarget = tactics.intruder(this::warning); // C90 territory mode
                 if (currentTarget != null) {
                     transitionTo(BrainState.ANALYZING);
+                } else if (searchWhenIdle.get()) {
+                    if (movementKeysHeld()) searchController.noteInput(tickCounter);
+                    if (stateTimer * 2 >= searchStartDelay.get()
+                        && searchController.inputQuiet(tickCounter, resumeAfterInput.get())
+                        && searchController.blockReason(searchConfig(), health, totems) == null) {
+                        if (announceSearch.get()) info("No targets: searching.");
+                        transitionTo(BrainState.SEARCHING);
+                    }
                 }
+                break;
+
+            case SEARCHING:
+            case LOCATING:
+                currentTarget = findBestTarget();
+                if (currentTarget == null) currentTarget = tactics.intruder(this::warning);
+                if (currentTarget != null) {
+                    if (announceSearch.get()) info("Search found " + currentTarget.getName().getString() + ".");
+                    transitionTo(BrainState.ANALYZING);
+                    break;
+                }
+                tickSearchState(health, totems);
                 break;
 
             case ANALYZING:
@@ -2231,7 +2527,8 @@ public class CombatBrainModule extends Module {
         // Stuck detection: if same state > 200 ticks with no progress, reset
         boolean activelyFleeing = verdictFlee.get() && (state == BrainState.RETREATING || state == BrainState.FLEEING || state == BrainState.HEALING)
             && currentTarget != null && isTargetValid(currentTarget);
-        if (stateTimer > 200 && !activelyFleeing) {
+        boolean searching = state == BrainState.SEARCHING || state == BrainState.LOCATING;
+        if (stateTimer > 200 && !activelyFleeing && !searching) {
             stateTimer = 0;
             transitionTo(BrainState.IDLE);
         }
@@ -2672,6 +2969,7 @@ public class CombatBrainModule extends Module {
     }
 
     private void onEnterState(BrainState s) {
+        if (s != BrainState.SEARCHING && s != BrainState.LOCATING && searchController.isActive()) searchController.stop();
         switch (s) {
             case IDLE:
             case SCANNING:
@@ -3857,6 +4155,7 @@ public class CombatBrainModule extends Module {
         if (currentTarget != null) {
             return currentTarget.getName().getString() + " (" + state.name() + "/" + combatMode.name() + "/" + strikePhase.name() + ")";
         }
+        if (state == BrainState.SEARCHING || state == BrainState.LOCATING) return state.name() + ": " + searchController.status();
         return state.name() + "/" + combatMode.name();
     }
 }

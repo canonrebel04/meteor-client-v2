@@ -257,6 +257,9 @@ public class StashFinder extends Module {
 
             if (i < 0) chunks.add(chunk);
             else prevChunk = chunks.set(i, chunk);
+            meteordevelopment.meteorclient.systems.modules.combat.search.SearchIntel.get().publishPoint("stash:" + chunk.chunkPos.x() + "," + chunk.chunkPos.z(),
+                meteordevelopment.meteorclient.systems.modules.combat.search.SearchIntel.Kind.STASH,
+                chunk.chunkPos.getMiddleBlockX(), null, chunk.chunkPos.getMiddleBlockZ(), 16, null, null);
 
             if (renderTracer.get()) {
                 double y = mc.player != null ? mc.player.getEyeY() : 0.0;

@@ -172,6 +172,9 @@ public class BaseFinder extends Module {
 
         if (count >= minimumCount.get()) {
             foundChunks.add(chunkPos);
+            meteordevelopment.meteorclient.systems.modules.combat.search.SearchIntel.get().publishPoint("base:" + chunkPos.x() + "," + chunkPos.z(),
+                meteordevelopment.meteorclient.systems.modules.combat.search.SearchIntel.Kind.BASE,
+                chunkPos.getMiddleBlockX(), null, chunkPos.getMiddleBlockZ(), 16, null, null);
             if (notifications.get()) {
                 int bx = chunkPos.getMiddleBlockX();
                 int bz = chunkPos.getMiddleBlockZ();

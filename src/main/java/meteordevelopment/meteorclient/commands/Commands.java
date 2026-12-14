@@ -53,6 +53,7 @@ public class Commands {
         add(new SayCommand());
         add(new ServerCommand());
         add(new SwarmCommand());
+        add(new LocatorCommand());
         add(new ToggleCommand());
         add(new SettingCommand());
         add(new SpectateCommand());

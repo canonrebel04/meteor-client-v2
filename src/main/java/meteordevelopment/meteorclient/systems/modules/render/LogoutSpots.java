@@ -180,6 +180,9 @@ public class LogoutSpots extends Module {
     private void add(Entry entry) {
         players.removeIf(player -> player.uuid.equals(entry.uuid));
         players.add(entry);
+        meteordevelopment.meteorclient.systems.modules.combat.search.SearchIntel.get().publishPoint("logout:" + entry.uuid,
+            meteordevelopment.meteorclient.systems.modules.combat.search.SearchIntel.Kind.LOGOUT,
+            entry.x + entry.halfWidth, entry.y, entry.z + entry.halfWidth, 8, entry.uuid, entry.name);
     }
 
     @EventHandler

@@ -586,6 +586,7 @@ public class Modules extends System<Modules> {
         add(new AutoSign());
         add(new AutoSmelter());
         add(new BaseFinder());
+        add(new LocatorTracker());
         add(new AutoTrader());
         add(new BuildHeight());
         add(new Collisions());
