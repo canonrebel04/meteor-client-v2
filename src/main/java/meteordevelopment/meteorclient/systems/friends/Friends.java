@@ -78,6 +78,8 @@ public class Friends extends System<Friends> implements Iterable<Friend> {
     }
 
     public boolean shouldAttack(Player player) {
+        // Swarm members are never valid targets while the swarm is running (members-are-friends setting).
+        if (meteordevelopment.meteorclient.systems.modules.misc.swarm.SwarmShared.isAlly(player.getName().getString())) return false;
         return !isFriend(player);
     }
 

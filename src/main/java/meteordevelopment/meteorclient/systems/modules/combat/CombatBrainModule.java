@@ -2758,6 +2758,16 @@ public class CombatBrainModule extends Module {
     private LivingEntity findBestTarget() {
         if (mc.level == null || mc.player == null) return null;
 
+        // Swarm focus (.swarm attack <player>): the host's chosen target wins while it's in chase range.
+        String swarmFocus = meteordevelopment.meteorclient.systems.modules.misc.swarm.SwarmShared.focusTarget;
+        if (swarmFocus != null) {
+            double chaseSq = maxChaseRange.get() * maxChaseRange.get();
+            for (Player p : mc.level.players()) {
+                if (p != mc.player && p.isAlive() && !p.isSpectator() && p.getName().getString().equalsIgnoreCase(swarmFocus)
+                    && p.distanceToSqr(mc.player) <= chaseSq) return p;
+            }
+        }
+
         // Candidate predicate: handles BOTH players and mobs
         double acquireRangeSq = acquireRange.get() * acquireRange.get();
         java.util.function.Predicate<Entity> candidatePredicate = entity -> {
