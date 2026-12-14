@@ -604,7 +604,7 @@ public class ModuleAutomator {
      */
     private void evalScaffoldFleeRule() {
         boolean active = false;
-        if (brain.scaffoldFlee.get() && mc.player != null && mc.level != null) {
+        if (brain.scaffoldFlee.get() && !AnticheatProfile.isApplied() && mc.player != null && mc.level != null) {
             CombatBrainModule.BrainState st = brain.getState();
             boolean fleeing = st == CombatBrainModule.BrainState.RETREATING
                 || st == CombatBrainModule.BrainState.HEALING

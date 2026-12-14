@@ -853,6 +853,15 @@ public class CombatBrainModule extends Module {
     private final SettingGroup sgExplosives = settings.createGroup("Explosives");
     private final SettingGroup sgGroupTactics = settings.createGroup("Group & Environment");
     private final SettingGroup sgThreat = settings.createGroup("Threat Assessment");
+    private final SettingGroup sgAnticheat = settings.createGroup("Anticheat");
+
+    private final Setting<AnticheatProfile.Mode> anticheatProfile = sgAnticheat.add(new EnumSetting.Builder<AnticheatProfile.Mode>()
+        .name("anticheat-profile")
+        .description("Auto: on for multiplayer servers, off in singleplayer/your own LAN world. Clamps KillAura (2.9 reach, camera aim, cooldown hits with jitter, no wall hits, no silent axe swap), Baritone (freeLook off, no parkour, vanilla reach, paced clicks) and the look profile, turns off movement/packet cheats, and makes the brain retreat instead of burrowing or scaffolding. Restored when Combat Mode is turned off. Lowers ban risk; nothing removes it.")
+        .defaultValue(AnticheatProfile.Mode.Auto)
+        .onChanged(m -> { if (isActive()) syncAnticheatProfile(); })
+        .build()
+    );
 
     private final Setting<Boolean> threatStance = sgThreat.add(new BoolSetting.Builder()
         .name("threat-stance")
@@ -1282,6 +1291,7 @@ public class CombatBrainModule extends Module {
 
     @Override
     public void onActivate() {
+        syncAnticheatProfile();
         state = BrainState.SCANNING;
         currentTarget = null;
         tickCounter = 0;
@@ -1352,6 +1362,7 @@ public class CombatBrainModule extends Module {
 
     @Override
     public void onDeactivate() {
+        AnticheatProfile.revert();
         if (KillAura.advisor == tactics) KillAura.advisor = null;
         tactics.externalHold = false;
         if (telemetryOn.get() && telemetry.current() != null) persistFight(telemetry.end("STOPPED", tickCounter));
@@ -1997,6 +2008,8 @@ public class CombatBrainModule extends Module {
             }
         }
 
+        if (tickCounter % 100 == 0) syncAnticheatProfile();
+
         // Run state machine every 2 ticks to reduce CPU
         if (tickCounter % 2 != 0) return;
 
@@ -2045,6 +2058,9 @@ public class CombatBrainModule extends Module {
             }
 
         }
+
+        // Anticheat profile: burrowing clips into a block (no vanilla client can), so retreat to heal instead
+        if (AnticheatProfile.isApplied() && combatMode == CombatMode.BURROW) combatMode = CombatMode.RETREAT_HEAL;
 
         // STEALTH mode wiring: enable AntiDetectionModule while hidden so
         // rotation jitter + sneak cycling mask bot-like behavior. Disable
@@ -2451,7 +2467,7 @@ public class CombatBrainModule extends Module {
     }
 
     private EscapeSelector.Flags escapeFlags() {
-        return new EscapeSelector.Flags(pearlEscape.get(), windChargeEscape.get(), elytraEscape.get(), burrowEscape.get(), softLog.get());
+        return new EscapeSelector.Flags(pearlEscape.get(), windChargeEscape.get(), elytraEscape.get(), burrowEscape.get() && !AnticheatProfile.isApplied(), softLog.get());
     }
 
     /** One flee step: optional escape methods (opt-in), else terrain-scored running (C41-C50). */
@@ -3227,7 +3243,7 @@ public class CombatBrainModule extends Module {
             if (hasShield) enableModule(ShieldAutoSwapModule.class);
         }
 
-        if (criticals.get()) enableModule(Criticals.class);
+        if (criticals.get() && !AnticheatProfile.isApplied()) enableModule(Criticals.class); // packet crits flag NCP/Grim Criticals
     }
 
     private void disableCombatModules() {
@@ -3637,7 +3653,9 @@ public class CombatBrainModule extends Module {
     }
 
     private void doEmergencyLog() {
-        switch (emergencyMode.get()) {
+        EmergencyMode emergency = emergencyMode.get();
+        if (emergency == EmergencyMode.BURROW && AnticheatProfile.isApplied()) emergency = EmergencyMode.FLEE; // retreat over cheat-like moves
+        switch (emergency) {
             case DISCONNECT -> {
                 if (mc.getConnection() != null && mc.getConnection().getConnection() != null) {
                     mc.getConnection().getConnection().disconnect(Component.literal("CombatBrain: Emergency Log triggered."));
@@ -3992,6 +4010,18 @@ public class CombatBrainModule extends Module {
 
     public ThreatModel.Assessment getLastThreat() {
         return lastThreat;
+    }
+
+    private void syncAnticheatProfile() {
+        if (AnticheatProfile.wanted(anticheatProfile.get())) {
+            if (!AnticheatProfile.isApplied()) {
+                AnticheatProfile.apply();
+                info("Anticheat-safe profile on (" + anticheatProfile.get() + ").");
+            }
+        } else if (AnticheatProfile.isApplied()) {
+            AnticheatProfile.revert();
+            info("Anticheat-safe profile off.");
+        }
     }
 
     private int countTotems() {
