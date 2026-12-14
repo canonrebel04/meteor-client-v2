@@ -536,7 +536,7 @@ public class CombatTargetAnalyzer {
             || item == Items.MACE || item == Items.TRIDENT;
     }
 
-    private static int totalProtectionEpf(LivingEntity entity) {
+    static int totalProtectionEpf(LivingEntity entity) {
         int epf = 0;
         for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
             ItemStack stack = entity.getItemBySlot(slot);
@@ -547,12 +547,12 @@ public class CombatTargetAnalyzer {
         return epf;
     }
 
-    private static int effectLevel(LivingEntity entity, net.minecraft.core.Holder<net.minecraft.world.effect.MobEffect> effect) {
+    static int effectLevel(LivingEntity entity, net.minecraft.core.Holder<net.minecraft.world.effect.MobEffect> effect) {
         var inst = entity.getEffect(effect);
         return inst != null ? inst.getAmplifier() + 1 : 0;
     }
 
-    private static double estimateRawWeaponDamage(LivingEntity entity) {
+    static double estimateRawWeaponDamage(LivingEntity entity) {
         ItemStack stack = entity.getMainHandItem();
         if (entity == mc.player && !isRealWeapon(stack) && mc.player != null) {
             // Check best weapon in hotbar

@@ -24,6 +24,8 @@ import meteordevelopment.meteorclient.systems.modules.combat.model.RegearPlan;
 import meteordevelopment.meteorclient.systems.modules.combat.model.RespawnPolicy;
 import meteordevelopment.meteorclient.systems.modules.combat.model.VerdictGate;
 import meteordevelopment.meteorclient.systems.modules.combat.model.WeaponKind;
+import meteordevelopment.meteorclient.systems.modules.combat.model.StanceGate;
+import meteordevelopment.meteorclient.systems.modules.combat.model.ThreatModel;
 import baritone.api.BaritoneAPI;
 import baritone.api.process.IRestockProcess;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
@@ -850,6 +852,78 @@ public class CombatBrainModule extends Module {
     private final SettingGroup sgRangedTactics = settings.createGroup("Ranged & Special");
     private final SettingGroup sgExplosives = settings.createGroup("Explosives");
     private final SettingGroup sgGroupTactics = settings.createGroup("Group & Environment");
+    private final SettingGroup sgThreat = settings.createGroup("Threat Assessment");
+
+    private final Setting<Boolean> threatStance = sgThreat.add(new BoolSetting.Builder()
+        .name("threat-stance")
+        .description("Before and during a fight, compare both sides' effective DPS and time-to-kill (armor, protection, weapon, sharpness, crits, mace/density, axe vs shield, potions, regen, totems, crystals, ping) and pick RUSH, BUBBLE, KITE or RETREAT.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Double> rushRatio = sgThreat.add(new DoubleSetting.Builder()
+        .name("rush-ratio")
+        .description("Rush when the time they need to kill you is at least this many times the time you need to kill them.")
+        .defaultValue(1.5).min(1.0).sliderMax(4.0)
+        .visible(threatStance::get)
+        .build()
+    );
+
+    private final Setting<Double> bubbleRatio = sgThreat.add(new DoubleSetting.Builder()
+        .name("bubble-ratio")
+        .description("Hold spacing and strike only on a full cooldown at or above this time-to-kill ratio.")
+        .defaultValue(0.95).min(0.3).sliderMax(2.0)
+        .visible(threatStance::get)
+        .build()
+    );
+
+    private final Setting<Double> kiteRatio = sgThreat.add(new DoubleSetting.Builder()
+        .name("kite-ratio")
+        .description("Kite (ranged weapon or speed advantage) at or above this ratio; below it, retreat.")
+        .defaultValue(0.7).min(0.1).sliderMax(1.5)
+        .visible(threatStance::get)
+        .build()
+    );
+
+    private final Setting<Double> bailHealth = sgThreat.add(new DoubleSetting.Builder()
+        .name("bail-health")
+        .description("Hard bail-out: retreat at once at or below this health (incl. absorption) when you have no totems.")
+        .defaultValue(6.0).min(0).sliderMax(20)
+        .visible(threatStance::get)
+        .build()
+    );
+
+    private final Setting<Double> bailTtk = sgThreat.add(new DoubleSetting.Builder()
+        .name("bail-time-to-die")
+        .description("Hard bail-out: retreat at once when the opponent could kill you within this many seconds.")
+        .defaultValue(3.0).min(0).sliderMax(10)
+        .visible(threatStance::get)
+        .build()
+    );
+
+    private final Setting<Integer> stanceUpgradePasses = sgThreat.add(new IntSetting.Builder()
+        .name("stance-upgrade-passes")
+        .description("Brain passes (2 ticks each) a more aggressive stance must hold before it is taken.")
+        .defaultValue(6).min(1).sliderMax(40)
+        .visible(threatStance::get)
+        .build()
+    );
+
+    private final Setting<Integer> stanceDowngradePasses = sgThreat.add(new IntSetting.Builder()
+        .name("stance-downgrade-passes")
+        .description("Brain passes a safer stance must hold before it is taken (bail-outs are immediate).")
+        .defaultValue(2).min(1).sliderMax(20)
+        .visible(threatStance::get)
+        .build()
+    );
+
+    private final Setting<Boolean> announceStance = sgThreat.add(new BoolSetting.Builder()
+        .name("announce-stance")
+        .description("Print the threat assessment in chat whenever the stance changes.")
+        .defaultValue(false)
+        .visible(threatStance::get)
+        .build()
+    );
 
     private final Setting<Boolean> p2JumpCrits = sgMeleeTactics.add(new BoolSetting.Builder()
         .name("jump-crits")
@@ -1175,6 +1249,8 @@ public class CombatBrainModule extends Module {
     private final VerdictGate verdictGate = new VerdictGate(2, 10);
     private final DisengageLadder disengageLadder = new DisengageLadder();
     private MatchupAssessment.Result lastMatchup = null;
+    private final StanceGate stanceGate = new StanceGate();
+    private ThreatModel.Assessment lastThreat = null;
     private MatchupAssessment.Verdict lastAnnouncedVerdict = null;
     private OpponentModel fightOpponent = null;
 
@@ -1248,6 +1324,8 @@ public class CombatBrainModule extends Module {
         escapeController.reset();
         verdictGate.reset();
         lastMatchup = null;
+        stanceGate.reset(ThreatModel.Stance.BUBBLE);
+        lastThreat = null;
         lastAnnouncedVerdict = null;
         fightOpponent = null;
         corneredFight = false;
@@ -2043,6 +2121,15 @@ public class CombatBrainModule extends Module {
                 // Analyze target with real analyzer
                 lastAnalysis = CombatTargetAnalyzer.analyze(currentTarget);
 
+                // Threat assessment BEFORE engaging: a fresh target starts from BUBBLE and a losing matchup never engages
+                if (threatStance.get() && !isInvincible()) {
+                    stanceGate.reset(ThreatModel.Stance.BUBBLE);
+                    if (updateStance(currentTarget, true) == ThreatModel.Stance.RETREAT) {
+                        enterFlee(lastThreat != null && lastThreat.bail() ? MatchupAssessment.Verdict.HOPELESS : MatchupAssessment.Verdict.LOSE);
+                        break;
+                    }
+                }
+
                 if (verdictFlee.get() && viabilityCheck.get() && !isInvincible()) {
                     // P1: the verdict decides (decision 1: flee on LOSE/HOPELESS, fight only if cornered). A fresh
                     // target starts a fresh hysteresis window; a re-entry cooldown never forces an engage.
@@ -2071,6 +2158,13 @@ public class CombatBrainModule extends Module {
                 if (currentTarget == null || !isTargetValid(currentTarget)) {
                     threatHighTicks = 0;
                     transitionTo(BrainState.SCANNING);
+                    break;
+                }
+
+                // Continuous threat assessment: re-pick the stance every pass; RETREAT (or a hard bail-out) disengages
+                if (threatStance.get() && !isInvincible() && !corneredFight
+                    && updateStance(currentTarget, false) == ThreatModel.Stance.RETREAT) {
+                    enterFlee(lastThreat != null && lastThreat.bail() ? MatchupAssessment.Verdict.HOPELESS : MatchupAssessment.Verdict.LOSE);
                     break;
                 }
 
@@ -3231,6 +3325,13 @@ public class CombatBrainModule extends Module {
         // Without a shield the bot must NOT bum-rush — it hit-and-runs from the bubble.
         boolean canTakeRisk = isInvincible()
             || (hasUsableShield() && (totems > 0 || health >= 14.0f || (combatMode == CombatMode.AGGRESSIVE && health >= 10.0f)));
+        // Threat stance overrides the shield/health heuristic: only RUSH trades hits; BUBBLE/KITE hold spacing
+        ThreatModel.Stance stance = threatStance.get() ? stanceGate.current() : null;
+        if (stance != null && !isInvincible()) canTakeRisk = stance == ThreatModel.Stance.RUSH;
+        if (stance == ThreatModel.Stance.KITE && followController != null && combatMode != CombatMode.RANGED_KITE) {
+            followController.maintainDistance(currentTarget, bubble + 3.0, bubble + 5.0);
+            return;
+        }
         // C59: knockback near a drop/lava -> no trading hits, hold the bubble
         if (edgeAware.get() && defenseDirector.get() && defensePlan != null && defensePlan.avoidEdges()) canTakeRisk = false;
 
@@ -3791,6 +3892,92 @@ public class CombatBrainModule extends Module {
     }
 
     // --- Utilities ---
+
+    /** Assess the matchup with {@link ThreatModel} and feed it through the stance hysteresis. */
+    private ThreatModel.Stance updateStance(LivingEntity target, boolean fresh) {
+        if (mc.player == null || target == null) return stanceGate.current();
+        ThreatModel.Side me = threatSide(mc.player, target, true);
+        ThreatModel.Side them = threatSide(target, mc.player, false);
+        ThreatModel.Thresholds t = new ThreatModel.Thresholds(rushRatio.get(), bubbleRatio.get(), kiteRatio.get(),
+            bailHealth.get(), bailTtk.get(), 0.1);
+        ThreatModel.Stance before = stanceGate.current();
+        ThreatModel.Assessment a = ThreatModel.assess(me, them, before, t);
+        lastThreat = a;
+        ThreatModel.Stance now = fresh && a.proposed().saferThan(before)
+            ? stanceGate.offer(a.proposed(), a.proposed() == ThreatModel.Stance.RETREAT, 1, 1) // before engaging: no waiting to back off
+            : stanceGate.offer(a.proposed(), a.bail(), stanceUpgradePasses.get(), stanceDowngradePasses.get());
+        if (now != before || fresh) {
+            if (announceStance.get()) info(target.getName().getString() + ": " + a.explain());
+            if (telemetryOn.get()) telemetry.event(tickCounter, CombatTelemetry.Kind.VERDICT, "STANCE_" + now.name(), a.ratio());
+            DebugLog.debug("CombatBrain", "threat {}", a.explain());
+        }
+        return now;
+    }
+
+    private ThreatModel.Side threatSide(LivingEntity e, LivingEntity other, boolean self) {
+        ItemStack main = e.getMainHandItem();
+        WeaponKind kind = WeaponKind.fromItemId(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(main.getItem()).toString());
+        double apsDefault = ThreatModel.defaultAttacksPerSecond(kind);
+        double aps = apsDefault;
+        if (self) {
+            try { aps = mc.player.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_SPEED); } catch (Exception ignored) {}
+        } else if (!(e instanceof Player)) {
+            aps = 1.0; // mobs swing about once a second
+        }
+        int blastEpf = 0;
+        for (net.minecraft.world.entity.EquipmentSlot slot : new net.minecraft.world.entity.EquipmentSlot[]{
+            net.minecraft.world.entity.EquipmentSlot.HEAD, net.minecraft.world.entity.EquipmentSlot.CHEST,
+            net.minecraft.world.entity.EquipmentSlot.LEGS, net.minecraft.world.entity.EquipmentSlot.FEET}) {
+            blastEpf += 2 * meteordevelopment.meteorclient.utils.Utils.getEnchantmentLevel(e.getItemBySlot(slot), net.minecraft.world.item.enchantment.Enchantments.BLAST_PROTECTION);
+        }
+        int density = meteordevelopment.meteorclient.utils.Utils.getEnchantmentLevel(main, net.minecraft.world.item.enchantment.Enchantments.DENSITY);
+        boolean shield = e.getOffhandItem().is(Items.SHIELD) || main.is(Items.SHIELD);
+        int totems;
+        boolean gaps;
+        boolean crystals;
+        boolean ranged;
+        if (self) {
+            totems = countTotems();
+            gaps = InvUtils.find(Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE).found();
+            crystals = crystal.get() && InvUtils.find(Items.END_CRYSTAL).found();
+            ranged = InvUtils.find(Items.BOW, Items.CROSSBOW).found() && InvUtils.find(Items.ARROW, Items.SPECTRAL_ARROW, Items.TIPPED_ARROW).found()
+                || InvUtils.find(Items.TRIDENT).found();
+            if (shield || InvUtils.find(Items.SHIELD).found()) shield = hasUsableShield();
+        } else {
+            OpponentModel model = opponentTracker.get(e);
+            totems = (e.getOffhandItem().is(Items.TOTEM_OF_UNDYING) ? 1 : 0)
+                + (model != null && model.consumables.pops() > 0 && e instanceof Player ? 1 : 0);
+            gaps = model != null && model.consumables.gapsEaten() > 0;
+            crystals = e instanceof Player && (main.is(Items.END_CRYSTAL) || e.getOffhandItem().is(Items.END_CRYSTAL)
+                || main.is(Items.RESPAWN_ANCHOR) || e.getOffhandItem().is(Items.RESPAWN_ANCHOR));
+            ranged = kind.ranged();
+        }
+        double weaponDamage = self || e instanceof Player ? CombatTargetAnalyzer.estimateRawWeaponDamage(e)
+            : Math.max(1.0, e.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE));
+        int mySpeed = CombatTargetAnalyzer.effectLevel(e, net.minecraft.world.effect.MobEffects.SPEED);
+        int otherSpeed = CombatTargetAnalyzer.effectLevel(other, net.minecraft.world.effect.MobEffects.SPEED);
+        return new ThreatModel.Side(
+            e.getHealth(), e.getAbsorptionAmount(),
+            e.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR),
+            e.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR_TOUGHNESS),
+            CombatTargetAnalyzer.totalProtectionEpf(e), blastEpf,
+            CombatTargetAnalyzer.effectLevel(e, net.minecraft.world.effect.MobEffects.RESISTANCE),
+            CombatTargetAnalyzer.effectLevel(e, net.minecraft.world.effect.MobEffects.STRENGTH),
+            CombatTargetAnalyzer.effectLevel(e, net.minecraft.world.effect.MobEffects.WEAKNESS),
+            CombatTargetAnalyzer.effectLevel(e, net.minecraft.world.effect.MobEffects.REGENERATION),
+            kind, weaponDamage, aps, density, shield, totems, gaps, crystals, pingOf(e), e instanceof Player,
+            ranged, mySpeed > otherSpeed);
+    }
+
+    private int pingOf(Entity e) {
+        if (!(e instanceof Player) || mc.getConnection() == null) return 0;
+        var info = mc.getConnection().getPlayerInfo(e.getUUID());
+        return info != null ? Math.max(0, info.getLatency()) : 0;
+    }
+
+    public ThreatModel.Assessment getLastThreat() {
+        return lastThreat;
+    }
 
     private int countTotems() {
         if (mc.player == null) return 0;
