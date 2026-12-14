@@ -140,9 +140,10 @@ public class NewChunks extends Module {
 
         if (newChunks.contains(pos) || oldChunks.contains(pos)) return;
 
+        // Flowing fluid already present in the initial chunk data means the fluid has ticked before,
+        // so the chunk was generated earlier: it is OLD. Freshly generated chunks arrive with only
+        // source blocks and start flowing afterwards (caught by the block-update handlers below).
         if (hasFlowingFluid(chunk)) {
-            newChunks.add(pos);
-        } else if (detectOldChunks.get()) {
             oldChunks.add(pos);
         }
     }
@@ -199,7 +200,8 @@ public class NewChunks extends Module {
     }
 
     private void markNew(ChunkPos pos) {
-        oldChunks.remove(pos);
+        // A chunk that loaded with flowing fluid is old; later fluid updates there (e.g. a bucket) don't make it new.
+        if (oldChunks.contains(pos)) return;
         newChunks.add(pos);
     }
 
