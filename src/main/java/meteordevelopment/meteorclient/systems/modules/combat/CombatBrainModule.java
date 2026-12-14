@@ -3484,18 +3484,33 @@ public class CombatBrainModule extends Module {
         boolean attackReady = mc.player.getAttackStrengthScale(0.5f) >= 0.85f;
         boolean takingDamage = mc.player.hurtTime > 0;
         boolean cooldownReady = bubbleTimer >= retreatCooldownTicks.get();
+
+        // Player-aware bubble. A sprinting player closes ~0.28 blocks/tick while we can only back-pedal at ~0.2
+        // (no sprinting backwards), so a fixed 4.5-block bubble was covered in a few ticks and the bot got stomped
+        // with its back half-turned. Hold their reach (3) plus what they gain while our swing recharges, plus a margin.
+        if (currentTarget instanceof Player) {
+            double rechargeTicks = Math.max(0.0, 1.0 - mc.player.getAttackStrengthScale(0.0f)) * (20.0 / Math.max(0.5, myAtkSpeed));
+            bubble = Math.max(bubble, Math.min(8.0, 3.0 + 0.08 * rechargeTicks + 1.0));
+        }
+        // Counter-strike: an opponent inside our reach while our swing is charged gets hit, even if we are taking
+        // damage. The old gate (!takingDamage) made the bot turn away mid-combo and eat every hit without answering.
+        boolean counterStrike = attackReady && dist <= 3.0;
         // Dart in only when NOT taking damage AND (the mob is already inside reach,
         // or the attack is charged after the bubble cooldown). The old `|| attackReady`
         // made shouldStrike true ~90% of the time, so BUBBLE re-struck instantly after
         // every hit → rapid STRIKE/BUBBLE oscillation that looked like the bot was
         // randomly selecting and dropping targets.
-        boolean shouldStrike = !takingDamage && (dist <= 3.2 || (cooldownReady && attackReady));
+        // Never dart in on an uncharged swing: a target that walked inside 3.2 used to trigger STRIKE at any cooldown,
+        // trading half-damage hits for full ones.
+        boolean shouldStrike = counterStrike || (!takingDamage && cooldownReady && attackReady);
 
         if (strikePhase == StrikePhase.STRIKE) {
             // Damage feedback: taking hits without a shield (or critically low) ends the
             // strike immediately — retreat to the bubble instead of trading blows.
-            boolean losingTrade = takingDamage && !canTakeRisk;
-            if ((strikeTimer >= activeStrikeDuration && !canTakeRisk) || losingTrade) {
+            boolean losingTrade = takingDamage && !canTakeRisk && !attackReady;
+            // Hit-and-out: once our charged swing has landed (cooldown reset), go straight back to the bubble
+            boolean swingLanded = strikeTimer > 0 && mc.player.getAttackStrengthScale(0.0f) < 0.3f;
+            if ((strikeTimer >= activeStrikeDuration && !canTakeRisk) || losingTrade || (swingLanded && !canTakeRisk)) {
                 strikePhase = StrikePhase.BUBBLE;
                 strikeTimer = 0;
                 bubbleTimer = 0;
@@ -3509,7 +3524,7 @@ public class CombatBrainModule extends Module {
                 strikeTimer += 2;
             }
         } else { // BUBBLE phase
-            if (shouldStrike && !takingDamage) {
+            if (shouldStrike) {
                 strikePhase = StrikePhase.STRIKE;
                 strikeTimer = 0;
                 if (followController != null) {
