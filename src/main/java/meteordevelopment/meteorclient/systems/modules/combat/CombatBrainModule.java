@@ -3245,6 +3245,14 @@ public class CombatBrainModule extends Module {
         // walls nor fights the left-click with baritone's digging.
         ((Setting<Double>) (Setting<?>) killAura.settings.get("walls-range")).set(0.0);
         ((Setting<Boolean>) (Setting<?>) killAura.settings.get("pause-on-use")).set(true);
+
+        // The anticheat-safe profile is applied when Combat Mode turns on, before this runs on every engage: re-clamp
+        // what the lines above just loosened, or the 3.8 range and the silent same-tick axe swap undo the profile.
+        if (AnticheatProfile.isApplied()) {
+            Setting<Double> range = (Setting<Double>) (Setting<?>) killAura.settings.get("range");
+            if (range.get() > 3.0) range.set(3.0);
+            killAura.autoShieldBreak.set(false);
+        }
     }
 
     private void restoreKillAura() {
