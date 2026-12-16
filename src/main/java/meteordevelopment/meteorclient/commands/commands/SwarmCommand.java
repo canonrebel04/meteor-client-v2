@@ -73,20 +73,57 @@ public class SwarmCommand extends Command {
         return swarm;
     }
 
-    /** Host: forward the typed line to the selection. Worker: run locally. */
+    /**
+     * True while the host re-runs a forwarded command on itself (include-self). In that mode the host behaves
+     * like a worker: it executes the action instead of forwarding, so nothing is sent twice or loops.
+     */
+    private static boolean selfExecuting;
+
+    /** Host: forward the typed line to the selection (+ run it on the host if selected). Worker: run locally. */
     private com.mojang.brigadier.Command<ClientSuggestionProvider> fwd(WorkerAction action) {
+        return fwd(action, false);
+    }
+
+    /** {@code selfOk}: the host may run this action on itself when include-self is on and the selection includes it. */
+    private com.mojang.brigadier.Command<ClientSuggestionProvider> fwd(WorkerAction action, boolean selfOk) {
         return ctx -> {
             Swarm swarm = swarm();
-            if (swarm.isHost()) forward(swarm, ctx.getInput());
-            else if (swarm.isWorker()) action.run(ctx);
+            if (selfExecuting) {
+                action.run(ctx);
+            } else if (swarm.isHost()) {
+                forward(swarm, ctx.getInput(), selfOk);
+            } else if (swarm.isWorker()) action.run(ctx);
             else throw SWARM_NOT_ACTIVE.create();
             return SINGLE_SUCCESS;
         };
     }
 
     private void forward(Swarm swarm, String line) {
+        forward(swarm, line, false);
+    }
+
+    private void forward(Swarm swarm, String line, boolean selfOk) {
         int n = swarm.host.sendToSelected(line);
-        if (n == 0) warning("No connected bots match selection '%s'.", swarm.host.effectiveSelection());
+        boolean self = selfOk && !selfExecuting && swarm.includeSelf() && swarm.host.selectionIncludesSelf();
+        if (self) runOnSelf(line);
+        if (n == 0 && !self) warning("No connected bots match selection '%s'.", swarm.host.effectiveSelection());
+    }
+
+    /** Runs a forwarded {@code swarm ...} line locally on the host, once, in worker mode. */
+    private void runOnSelf(String line) {
+        String trimmed = line.trim();
+        if (trimmed.startsWith(".")) trimmed = trimmed.substring(1);
+        selfExecuting = true;
+        try {
+            Commands.dispatch(trimmed);
+            if (Modules.get().get(Swarm.class).logCommands()) info("Host (self): (highlight)%s", trimmed);
+        } catch (CommandSyntaxException e) {
+            warning("Host (self): %s", e.getMessage());
+        } catch (Exception e) {
+            warning("Host (self) failed: %s", e.toString());
+        } finally {
+            selfExecuting = false;
+        }
     }
 
     private static Swarm host() throws CommandSyntaxException {
@@ -296,8 +333,26 @@ public class SwarmCommand extends Command {
             swarm.setAssignment(p.name, p.role, p.group);
             swarm.host.assign(p);
         }
-        info("Set %s of %d bot(s) to '%s'.", role ? "role" : "group", peers.size(), value);
+        // The host can carry a role/group too, so selectors like role:miner can include it (include-self).
+        String me = mc.player.getName().getString();
+        boolean self = SwarmSelectorArgumentType.get(ctx, "selector") != null
+            && meteordevelopment.meteorclient.systems.modules.misc.swarm.net.SwarmSelector.matches(SwarmSelectorArgumentType.get(ctx, "selector"), hostTarget(swarm, me));
+        if (self) {
+            String[] rg = swarm.getAssignment(me);
+            swarm.setAssignment(me, role ? value : rg[0], role ? rg[1] : value);
+        }
+        info("Set %s of %d bot(s)%s to '%s'.", role ? "role" : "group", peers.size(), self ? " + host" : "", value);
         return SINGLE_SUCCESS;
+    }
+
+    private static meteordevelopment.meteorclient.systems.modules.misc.swarm.net.SwarmSelector.Target hostTarget(Swarm swarm, String me) {
+        String[] rg = swarm.getAssignment(me);
+        return new meteordevelopment.meteorclient.systems.modules.misc.swarm.net.SwarmSelector.Target() {
+            @Override public String name() { return me; }
+            @Override public String role() { return rg[0]; }
+            @Override public String group() { return rg[1]; }
+            @Override public boolean busy() { return false; }
+        };
     }
 
     // Actions (host forwards, worker executes) ---------------------------------------------------------
@@ -399,21 +454,21 @@ public class SwarmCommand extends Command {
         builder.then(literal("exec").then(argument("command", StringArgumentType.greedyString()).executes(fwd(ctx -> {
             requireRemoteExec();
             ChatUtils.sendPlayerMsg(StringArgumentType.getString(ctx, "command"));
-        }))));
+        }, true))));
 
         builder.then(literal("meteor").then(argument("command", StringArgumentType.greedyString()).executes(fwd(ctx -> {
             requireRemoteExec();
             String cmd = StringArgumentType.getString(ctx, "command");
             if (cmd.startsWith(".")) cmd = cmd.substring(1);
             Commands.dispatch(cmd);
-        }))));
+        }, true))));
 
         builder.then(literal("baritone").then(argument("command", StringArgumentType.greedyString()).executes(fwd(ctx -> {
             requireRemoteExec();
             String cmd = StringArgumentType.getString(ctx, "command");
             if (cmd.startsWith("#")) cmd = cmd.substring(1);
             if (!SwarmActions.baritone(cmd)) throw new SimpleCommandExceptionType(Component.literal("Baritone rejected: " + cmd)).create();
-        }))));
+        }, true))));
 
         builder.then(literal("protect")
             .executes(ctx -> {
@@ -499,6 +554,7 @@ public class SwarmCommand extends Command {
     }
 
     private void requireRemoteExec() throws CommandSyntaxException {
+        if (selfExecuting) return; // the host running a command on itself is not remote exec
         if (!Modules.get().get(Swarm.class).allowRemoteExec()) throw REMOTE_EXEC_OFF.create();
     }
 

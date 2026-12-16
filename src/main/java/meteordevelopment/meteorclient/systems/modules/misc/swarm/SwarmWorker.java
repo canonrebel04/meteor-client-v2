@@ -200,7 +200,12 @@ public class SwarmWorker {
             }
             case SwarmProtocol.ROSTER -> {
                 SwarmShared.ALLIES.clear();
-                for (var n : f.getAsJsonArray("names")) SwarmShared.ALLIES.add(n.getAsString().toLowerCase(Locale.ROOT));
+                List<String> list = new ArrayList<>();
+                for (var n : f.getAsJsonArray("names")) {
+                    SwarmShared.ALLIES.add(n.getAsString().toLowerCase(Locale.ROOT));
+                    list.add(n.getAsString());
+                }
+                if (swarm.saveMembersToFriends()) mc.execute(() -> swarm.saveMembersAsFriends(list));
             }
             case SwarmProtocol.INTEL -> {
                 SwarmShared.CONTACTS.clear();

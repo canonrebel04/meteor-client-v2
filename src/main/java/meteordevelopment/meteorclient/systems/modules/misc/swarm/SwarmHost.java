@@ -308,7 +308,12 @@ public class SwarmHost {
         for (SwarmPeer p : peers) if (p.authed) names.add(p.name);
         r.add("names", names);
         SwarmShared.ALLIES.clear();
-        for (var n : names) SwarmShared.ALLIES.add(n.getAsString().toLowerCase(Locale.ROOT));
+        List<String> list = new ArrayList<>();
+        for (var n : names) {
+            SwarmShared.ALLIES.add(n.getAsString().toLowerCase(Locale.ROOT));
+            list.add(n.getAsString());
+        }
+        if (swarm.saveMembersToFriends()) mc.execute(() -> swarm.saveMembersAsFriends(list));
         broadcastAuthed(r);
     }
 
@@ -370,6 +375,20 @@ public class SwarmHost {
         for (SwarmPeer p : peers) if (p.authed && SwarmSelector.matches(sel, p)) out.add(p);
         out.sort(Comparator.comparing(p -> p.name.toLowerCase(Locale.ROOT)));
         return out;
+    }
+
+    /** True if the effective selection matches the host itself (host role/group come from saved assignments). */
+    public boolean selectionIncludesSelf() {
+        String me = mc.player != null ? mc.player.getName().getString() : hostName();
+        String[] rg = swarm.getAssignment(me);
+        boolean busy = meteordevelopment.meteorclient.pathing.PathManagers.get().isPathing();
+        SwarmSelector.Target self = new SwarmSelector.Target() {
+            @Override public String name() { return me; }
+            @Override public String role() { return rg[0]; }
+            @Override public String group() { return rg[1]; }
+            @Override public boolean busy() { return busy; }
+        };
+        return SwarmSelector.matches(effectiveSelection(), self);
     }
 
     /** Legacy entry point: forwards a {@code swarm ...} line to the current selection. */

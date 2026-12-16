@@ -18,6 +18,8 @@ import meteordevelopment.meteorclient.gui.widgets.containers.WHorizontalList;
 import meteordevelopment.meteorclient.gui.widgets.containers.WVerticalList;
 import meteordevelopment.meteorclient.gui.widgets.pressable.WButton;
 import meteordevelopment.meteorclient.settings.*;
+import meteordevelopment.meteorclient.systems.friends.Friend;
+import meteordevelopment.meteorclient.systems.friends.Friends;
 import meteordevelopment.meteorclient.systems.modules.Categories;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.systems.modules.Modules;
@@ -84,6 +86,16 @@ public class Swarm extends Module {
         .build()
     );
 
+    private final Setting<Boolean> saveMembersToFriends = sgGeneral.add(new BoolSetting.Builder()
+        .name("save-members-to-friends")
+        .description("Add swarm members to Meteor Friends permanently. Off: members are allies only while the swarm session lasts.")
+        .defaultValue(false)
+        .onChanged(v -> {
+            if (v && mc != null) mc.execute(() -> saveMembersAsFriends(new ArrayList<>(SwarmShared.ALLIES)));
+        })
+        .build()
+    );
+
     private final Setting<Boolean> membersAreFriends = sgGeneral.add(new BoolSetting.Builder()
         .name("members-are-friends")
         .description("Never attack other swarm members (KillAura, CombatBrain, etc. treat them as friends).")
@@ -131,6 +143,13 @@ public class Swarm extends Module {
         .build()
     );
 
+    private final Setting<Boolean> includeSelf = sgHost.add(new BoolSetting.Builder()
+        .name("include-self")
+        .description("When a command targets a selector that includes the host (all, the host's name, its role or group), run exec / meteor / baritone on the host too.")
+        .defaultValue(true)
+        .build()
+    );
+
     public final Setting<List<String>> assignments = sgHost.add(new StringListSetting.Builder()
         .name("assignments")
         .description("Saved roles/groups per bot (name=role/group). Edited with .swarm role / .swarm group.")
@@ -149,8 +168,8 @@ public class Swarm extends Module {
 
     private final Setting<Boolean> allowRemoteExec = sgWorker.add(new BoolSetting.Builder()
         .name("allow-remote-exec")
-        .description("Let the host send chat messages and run Meteor/Baritone commands on this client (exec, meteor, baritone). Off by default: only enable for hosts you fully trust.")
-        .defaultValue(false)
+        .description("Let the host send chat messages and run Meteor/Baritone commands on this client (exec, meteor, baritone). On by default; turn it off to make this client ignore remote exec.")
+        .defaultValue(true)
         .build()
     );
 
@@ -342,11 +361,30 @@ public class Swarm extends Module {
         assignments.set(list);
     }
 
+    public boolean includeSelf() {
+        return includeSelf.get();
+    }
+
+    public boolean saveMembersToFriends() {
+        return saveMembersToFriends.get();
+    }
+
+    /** Adds swarm members (except this client) to Meteor Friends when save-members-to-friends is on. Game thread. */
+    public void saveMembersAsFriends(Iterable<String> names) {
+        if (!saveMembersToFriends.get()) return;
+        String me = mc.getUser() != null ? mc.getUser().getName() : "";
+        Friends friends = Friends.get();
+        for (String n : names) {
+            if (n == null || n.isBlank() || n.equalsIgnoreCase(me)) continue;
+            if (friends.get(n) == null) friends.add(new Friend(n));
+        }
+    }
+
     boolean echoErrors() {
         return logCommands.get();
     }
 
-    boolean logCommands() {
+    public boolean logCommands() {
         return logCommands.get();
     }
 
