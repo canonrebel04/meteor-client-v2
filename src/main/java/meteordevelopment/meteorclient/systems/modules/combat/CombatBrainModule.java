@@ -1272,6 +1272,7 @@ public class CombatBrainModule extends Module {
     private final DisengageLadder disengageLadder = new DisengageLadder();
     private MatchupAssessment.Result lastMatchup = null;
     private final StanceGate stanceGate = new StanceGate();
+    private final meteordevelopment.meteorclient.systems.modules.combat.model.WeaponPrior weaponPrior = new meteordevelopment.meteorclient.systems.modules.combat.model.WeaponPrior();
     private ThreatModel.Assessment lastThreat = null;
     private MatchupAssessment.Verdict lastAnnouncedVerdict = null;
     private OpponentModel fightOpponent = null;
@@ -4025,6 +4026,15 @@ public class CombatBrainModule extends Module {
         }
         double weaponDamage = self || e instanceof Player ? CombatTargetAnalyzer.estimateRawWeaponDamage(e)
             : Math.max(1.0, e.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE));
+        if (!self && e instanceof Player) {
+            // Never read a player's threat off food/pearls/blocks/an empty hand: a hotbar swap is instant
+            var w = weaponPrior.assume(e.getUUID(), kind, weaponDamage,
+                e.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR),
+                e.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR_TOUGHNESS));
+            if (w.kind() != kind) aps = ThreatModel.defaultAttacksPerSecond(w.kind());
+            kind = w.kind();
+            weaponDamage = w.damage();
+        }
         int mySpeed = CombatTargetAnalyzer.effectLevel(e, net.minecraft.world.effect.MobEffects.SPEED);
         int otherSpeed = CombatTargetAnalyzer.effectLevel(other, net.minecraft.world.effect.MobEffects.SPEED);
         return new ThreatModel.Side(

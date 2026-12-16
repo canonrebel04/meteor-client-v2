@@ -564,6 +564,11 @@ public class CombatTargetAnalyzer {
                 }
             }
         }
+        if (entity != mc.player && entity instanceof net.minecraft.world.entity.player.Player && !isRealWeapon(stack)) {
+            // Food, pearls, blocks or an empty hand: they can swap to a sword within a tick, so assume one
+            return meteordevelopment.meteorclient.systems.modules.combat.model.WeaponPrior.tierSword(
+                entity.getAttributeValue(Attributes.ARMOR), entity.getAttributeValue(Attributes.ARMOR_TOUGHNESS)).damage();
+        }
         if (stack.isEmpty()) return 1.0;
         var item = stack.getItem();
         double base = 1.0;
