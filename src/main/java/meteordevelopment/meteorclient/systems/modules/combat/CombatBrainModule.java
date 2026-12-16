@@ -1293,6 +1293,7 @@ public class CombatBrainModule extends Module {
     private boolean wasDead = false;
     private long respawnTick = -100000;
     private boolean corneredFight = false;
+    private int pinnedTicks;
 
     private boolean isReentryCooldownActive(BrainState stateCheck) {
         int lastExit = lastStateExitPass.getOrDefault(stateCheck, -9999);
@@ -1603,7 +1604,10 @@ public class CombatBrainModule extends Module {
         if (shieldRaisedForMelee) {
             shieldDwellTicks++;
             // Lower shield when attack is charged (>= 0.85) or no longer taking damage
-            if (shieldDwellTicks >= 8 && attackCooldown >= 0.85f && !isTakingDamage) {
+            // ...or to swing: a charged hit in reach is worth more than holding a block through it (the shield
+            // stays down only for the swing; KillAura pauses while the shield is up, so never lowering = never hitting)
+            boolean swingWindow = shieldDwellTicks >= 4 && attackCooldown >= 0.9f && dist <= 3.0;
+            if (swingWindow || (shieldDwellTicks >= 8 && attackCooldown >= 0.85f && !isTakingDamage)) {
                 mc.options.keyUse.setDown(false);
                 shieldRaisedForMelee = false;
                 shieldDwellTicks = 0;
@@ -2191,6 +2195,9 @@ public class CombatBrainModule extends Module {
                 break;
 
             case ENGAGING:
+                pinnedTicks = 0;
+                // a cornered fight ends once the pursuer backs off: retreating is allowed again
+                if (corneredFight && currentTarget != null && mc.player.distanceTo(currentTarget) > 6.0) corneredFight = false;
                 if (currentTarget == null || !isTargetValid(currentTarget)) {
                     threatHighTicks = 0;
                     transitionTo(BrainState.SCANNING);
@@ -2249,6 +2256,7 @@ public class CombatBrainModule extends Module {
                 break;
 
             case RETREATING:
+                if (pinnedByPursuer()) break;
                 if (verdictFlee.get() && !isInvincible() && fleeExitCheck()) break;
                 if (!verdictFlee.get() && (isInvincible() || threat < engageThreshold.get())) {
                     if (isInvincible()) {
@@ -2293,6 +2301,7 @@ public class CombatBrainModule extends Module {
                 break;
 
             case HEALING:
+                if (pinnedByPursuer()) break;
                 // P1: while still being chased keep running/healing (no exit on a momentary threat dip)
                 boolean stillChased = verdictFlee.get() && health < 14.0f && !isInvincible() && currentTarget != null
                     && isTargetValid(currentTarget) && !escapeController.pursuit().complete(verdictGate.current(), safeFleeDistance());
@@ -2320,6 +2329,7 @@ public class CombatBrainModule extends Module {
                 break;
 
             case FLEEING:
+                if (pinnedByPursuer()) break;
                 if (verdictFlee.get() && !isInvincible()) {
                     if (fleeExitCheck()) break;
                 } else if (threat < fleeThreshold.get() && health >= 10.0f) {
@@ -2431,6 +2441,27 @@ public class CombatBrainModule extends Module {
         }).found();
         int food = InvUtils.find(st -> !st.isEmpty() && st.has(net.minecraft.core.component.DataComponents.FOOD)).count();
         return new RespawnPolicy.Kit(armor, weapon, countTotems(), InvUtils.find(Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE).count(), food);
+    }
+
+    /**
+     * Retreating, healing or fleeing while the target stays within 3.5 blocks for ~2 s means we are not getting
+     * away (enclosed space, slower, or they simply keep pace). Turtling behind a shield or eating under hits then
+     * loses the whole health bar for nothing (seen in the arena: 70 s of RETREAT at 2.2 blocks, 1 swing thrown),
+     * so fight back as a cornered fight until they back off past 6 blocks.
+     */
+    private boolean pinnedByPursuer() {
+        if (mc.player == null || currentTarget == null || !isTargetValid(currentTarget) || isInvincible()) {
+            pinnedTicks = 0;
+            return false;
+        }
+        if (mc.player.distanceTo(currentTarget) <= 3.5) pinnedTicks++;
+        else pinnedTicks = Math.max(0, pinnedTicks - 2);
+        if (pinnedTicks < 40) return false;
+        pinnedTicks = 0;
+        corneredFight = true;
+        if (telemetryOn.get()) telemetry.event(tickCounter, CombatTelemetry.Kind.NOTE, "can't shake the pursuer: fighting back", 0);
+        transitionTo(BrainState.ENGAGING);
+        return true;
     }
 
     private void enterFlee(MatchupAssessment.Verdict verdict) {
