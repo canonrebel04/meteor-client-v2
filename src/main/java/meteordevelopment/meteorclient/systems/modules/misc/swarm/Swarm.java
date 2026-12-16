@@ -149,8 +149,8 @@ public class Swarm extends Module {
 
     private final Setting<Boolean> allowRemoteExec = sgWorker.add(new BoolSetting.Builder()
         .name("allow-remote-exec")
-        .description("Let the host send chat messages and run Meteor/Baritone commands on this client (exec, meteor, baritone).")
-        .defaultValue(true)
+        .description("Let the host send chat messages and run Meteor/Baritone commands on this client (exec, meteor, baritone). Off by default: only enable for hosts you fully trust.")
+        .defaultValue(false)
         .build()
     );
 

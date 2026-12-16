@@ -175,6 +175,11 @@ public class SwarmHost {
         }
     }
 
+    /** Disconnects a bot with a deny frame so its auto-reconnect stops (it can rejoin with .swarm reconnect). */
+    public void kick(SwarmPeer peer) {
+        deny(peer, "kicked by host");
+    }
+
     private void deny(SwarmPeer peer, String reason) {
         JsonObject d = new JsonObject();
         d.addProperty("t", SwarmProtocol.DENY);

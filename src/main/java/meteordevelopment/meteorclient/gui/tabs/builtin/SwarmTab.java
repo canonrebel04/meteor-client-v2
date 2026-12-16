@@ -433,7 +433,8 @@ public class SwarmTab extends Tab {
             if (!combat.isEmpty() && !p.status.has("target")) sb.append(" [").append(combat.toLowerCase(Locale.ROOT)).append(']');
             int q = p.status.has("queue") ? p.status.getAsJsonArray("queue").size() : 0;
             if (q > 0) sb.append(" +").append(q).append(" queued");
-            return sb.toString();
+            // Keep the table narrow so the window fits small screens; full details are in the bot screen.
+            return sb.length() > 28 ? sb.substring(0, 25) + "..." : sb.toString();
         }
 
         private static void syncSelection(Swarm swarm) {
@@ -571,7 +572,11 @@ public class SwarmTab extends Tab {
             }
             WButton kick = b.add(theme.button("Kick")).expandX().widget();
             kick.action = () -> {
-                p.channel.close("kicked by host");
+                try {
+                    Commands.dispatch("swarm kick " + bot);
+                } catch (Exception ex) {
+                    ChatUtils.errorPrefix("Swarm", "%s", ex.getMessage());
+                }
                 onClose();
             };
         }

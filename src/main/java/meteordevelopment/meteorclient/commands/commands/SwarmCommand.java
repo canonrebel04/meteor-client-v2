@@ -107,6 +107,15 @@ public class SwarmCommand extends Command {
     // Connecting ---------------------------------------------------------------------------------
 
     private void buildConnection(LiteralArgumentBuilder<ClientSuggestionProvider> builder) {
+        builder.then(literal("gui").executes(_ -> {
+            // Open after the chat screen has closed, otherwise closing chat would replace our screen.
+            meteordevelopment.meteorclient.utils.network.MeteorExecutor.execute(() -> mc.execute(() -> {
+                meteordevelopment.meteorclient.gui.tabs.Tab tab = meteordevelopment.meteorclient.gui.tabs.Tabs.get(meteordevelopment.meteorclient.gui.tabs.builtin.SwarmTab.class);
+                if (tab != null) tab.openScreen(meteordevelopment.meteorclient.gui.GuiThemes.get());
+            }));
+            return SINGLE_SUCCESS;
+        }));
+
         builder.then(literal("disconnect").executes(_ -> {
             swarm().close();
             info("Swarm stopped.");
@@ -270,7 +279,7 @@ public class SwarmCommand extends Command {
         builder.then(literal("kick").then(argument("selector", SwarmSelectorArgumentType.create()).executes(ctx -> {
             Swarm swarm = host();
             List<SwarmPeer> peers = swarm.host.matching(SwarmSelectorArgumentType.get(ctx, "selector"));
-            for (SwarmPeer p : peers) p.channel.close("kicked by host");
+            for (SwarmPeer p : peers) swarm.host.kick(p);
             info("Kicked %d bot(s).", peers.size());
             return SINGLE_SUCCESS;
         })));

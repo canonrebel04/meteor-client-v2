@@ -143,11 +143,15 @@ public class GuiRenderer {
         if (!scissorStack.isEmpty()) {
             Scissor parent = scissorStack.top();
 
-            if (x < parent.x) x = parent.x;
-            else if (x + width > parent.x + parent.width) width -= (x + width) - (parent.x + parent.width);
-
-            if (y < parent.y) y = parent.y;
-            else if (y + height > parent.y + parent.height) height -= (y + height) - (parent.y + parent.height);
+            // Intersect with the parent scissor. The old else-if clamping never shrank the size after moving
+            // x/y in, so a widget that starts left of / above its parent (e.g. a window wider than the screen)
+            // produced a scissor larger than the render area, which 26.3 RenderPearl rejects with a crash.
+            double x2 = Math.min(x + width, parent.x + parent.width);
+            double y2 = Math.min(y + height, parent.y + parent.height);
+            x = Math.max(x, parent.x);
+            y = Math.max(y, parent.y);
+            width = Math.max(0, x2 - x);
+            height = Math.max(0, y2 - y);
 
             endRender(parent);
         }
