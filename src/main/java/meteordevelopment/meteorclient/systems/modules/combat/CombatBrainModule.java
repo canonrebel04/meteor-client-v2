@@ -1294,6 +1294,9 @@ public class CombatBrainModule extends Module {
     private long respawnTick = -100000;
     private boolean corneredFight = false;
     private int pinnedTicks;
+    private final meteordevelopment.meteorclient.systems.modules.combat.model.OpponentAnomaly opponentAnomaly = new meteordevelopment.meteorclient.systems.modules.combat.model.OpponentAnomaly();
+    private java.util.UUID anomalyOwner;
+    private int lastSelfHurtTime, aerialDodgeTicks, aerialDodgeSign = 1;
 
     private boolean isReentryCooldownActive(BrainState stateCheck) {
         int lastExit = lastStateExitPass.getOrDefault(stateCheck, -9999);
@@ -2022,6 +2025,7 @@ public class CombatBrainModule extends Module {
             observedDamageOwner = mc.player.isDeadOrDying() ? null : mc.player;
         }
         if (observedDamageOwner != null) observedDamage.sample(tickCounter, mc.player.getHealth() + mc.player.getAbsorptionAmount());
+        trackOpponentAnomaly();
         if (regearController.active()) {
             regearController.tick(regearClickDelay.get(), regearExtras.get(), new RegearPlan.Targets(regearTotems.get(), 8, 32));
             if (regearController.phase() == RegearController.Phase.DONE) {
@@ -2441,6 +2445,66 @@ public class CombatBrainModule extends Module {
         }).found();
         int food = InvUtils.find(st -> !st.isEmpty() && st.has(net.minecraft.core.component.DataComponents.FOOD)).count();
         return new RespawnPolicy.Kit(armor, weapon, countTotems(), InvUtils.find(Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE).count(), food);
+    }
+
+    /** Measure what the target player shows beyond vanilla: hit reach on us, sustained ground speed. */
+    private void trackOpponentAnomaly() {
+        if (!(currentTarget instanceof Player p) || mc.player == null) {
+            lastSelfHurtTime = mc.player == null ? 0 : mc.player.hurtTime;
+            return;
+        }
+        if (!p.getUUID().equals(anomalyOwner)) {
+            opponentAnomaly.reset();
+            anomalyOwner = p.getUUID();
+        }
+        if (p.onGround() && !p.isFallFlying() && !p.isPassenger()) {
+            double dx = p.getX() - p.xo, dz = p.getZ() - p.zo;
+            opponentAnomaly.onGroundSpeed(Math.sqrt(dx * dx + dz * dz));
+        }
+        int ht = mc.player.hurtTime;
+        // a fresh melee hit while they are swinging at us: how far away were they?
+        if (ht > lastSelfHurtTime && ht >= 9 && p.isSwinging() && p.distanceTo(mc.player) < 8) {
+            net.minecraft.world.phys.AABB b = mc.player.getBoundingBox();
+            net.minecraft.world.phys.Vec3 e = p.getEyePosition();
+            double cx = Mth.clamp(e.x, b.minX, b.maxX), cy = Mth.clamp(e.y, b.minY, b.maxY), cz = Mth.clamp(e.z, b.minZ, b.maxZ);
+            boolean was = opponentAnomaly.reachSuspect();
+            opponentAnomaly.onHitTaken(e.distanceTo(new net.minecraft.world.phys.Vec3(cx, cy, cz)));
+            if (!was && opponentAnomaly.reachSuspect()) {
+                info("%s hits from beyond vanilla reach (%.1f blocks): treating them as a reach/KillAura threat.", p.getName().getString(), opponentAnomaly.maxHitReach());
+                if (telemetryOn.get()) telemetry.event(tickCounter, CombatTelemetry.Kind.NOTE, "reach anomaly", opponentAnomaly.maxHitReach());
+            }
+        }
+        lastSelfHurtTime = ht;
+    }
+
+    /** Status for the arena / debugging. */
+    public String anomalySummary() {
+        return opponentAnomaly.toString();
+    }
+
+    /**
+     * Elytra rush-in or mace drop: step off their landing line instead of waiting under it. Returns true while the
+     * side-step owns movement.
+     */
+    private boolean dodgeAerialThreat() {
+        if (!(currentTarget instanceof Player p) || mc.player == null || followController == null) return false;
+        double dx = p.getX() - mc.player.getX(), dz = p.getZ() - mc.player.getZ();
+        double hd = Math.sqrt(dx * dx + dz * dz);
+        boolean mace = p.getMainHandItem().is(Items.MACE);
+        boolean aerial = meteordevelopment.meteorclient.systems.modules.combat.model.OpponentAnomaly.aerialThreat(
+            p.isFallFlying(), p.getY() - mc.player.getY(), p.getDeltaMovement().y, mace, hd);
+        if (!aerial) {
+            if (aerialDodgeTicks > 0) aerialDodgeTicks--;
+            return false;
+        }
+        if (aerialDodgeTicks == 0) {
+            aerialDodgeSign = -aerialDodgeSign; // alternate sides so the dodge is not predictable
+            if (telemetryOn.get()) telemetry.event(tickCounter, CombatTelemetry.Kind.NOTE, p.isFallFlying() ? "elytra approach: side-step" : "mace drop: side-step", hd);
+        }
+        aerialDodgeTicks = 10;
+        // perpendicular to their horizontal approach, 3 blocks out
+        double nx = hd < 1e-3 ? 1 : -dz / hd, nz = hd < 1e-3 ? 0 : dx / hd;
+        return followController.steerTo(p, mc.player.getX() + nx * 3 * aerialDodgeSign, mc.player.getZ() + nz * 3 * aerialDodgeSign);
     }
 
     /**
@@ -3410,6 +3474,8 @@ public class CombatBrainModule extends Module {
             followController.flee(blast, tactics.explosiveRadius());
             return;
         }
+        // Elytra rush-in / mace drop: get off the landing spot
+        if (dodgeAerialThreat()) return;
         tactics.explosives(currentTarget, corneredFight); // C71-C76 (opt-in)
         double bubble = tactics.bubble(bubbleDistance.get(), currentTarget); // C27/C32
 
@@ -4073,6 +4139,7 @@ public class CombatBrainModule extends Module {
             if (w.kind() != kind) aps = ThreatModel.defaultAttacksPerSecond(w.kind());
             kind = w.kind();
             weaponDamage = w.damage();
+            if (e.getUUID().equals(anomalyOwner)) weaponDamage *= opponentAnomaly.dpsMultiplier(); // reach beyond ours
         }
         int mySpeed = CombatTargetAnalyzer.effectLevel(e, net.minecraft.world.effect.MobEffects.SPEED);
         int otherSpeed = CombatTargetAnalyzer.effectLevel(other, net.minecraft.world.effect.MobEffects.SPEED);
@@ -4086,7 +4153,7 @@ public class CombatBrainModule extends Module {
             CombatTargetAnalyzer.effectLevel(e, net.minecraft.world.effect.MobEffects.WEAKNESS),
             CombatTargetAnalyzer.effectLevel(e, net.minecraft.world.effect.MobEffects.REGENERATION),
             kind, weaponDamage, aps, density, shield, totems, gaps, crystals, pingOf(e), e instanceof Player,
-            ranged, mySpeed > otherSpeed);
+            ranged, mySpeed > otherSpeed || (!self && e.getUUID().equals(anomalyOwner) && opponentAnomaly.fasterThanVanilla()));
     }
 
     private int pingOf(Entity e) {
