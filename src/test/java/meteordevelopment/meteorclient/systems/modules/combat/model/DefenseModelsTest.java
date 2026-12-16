@@ -85,6 +85,8 @@ class DefenseModelsTest {
         assertEquals(RespawnPolicy.Mode.UNGEARED_AVOID, RespawnPolicy.mode(500, ungeared, req, false, true));
         assertEquals(RespawnPolicy.Mode.NORMAL, RespawnPolicy.mode(500, geared, req, true, true));
         assertFalse(RespawnPolicy.mayEngagePlayer(RespawnPolicy.Mode.REGEAR, false));
+        assertFalse(RespawnPolicy.mayEngagePlayer(RespawnPolicy.Mode.GRACE, false));
+        assertTrue(RespawnPolicy.mayEngagePlayer(RespawnPolicy.Mode.UNGEARED_AVOID, false));
         assertTrue(RespawnPolicy.mayEngagePlayer(RespawnPolicy.Mode.REGEAR, true));
     }
 

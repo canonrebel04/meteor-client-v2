@@ -37,8 +37,15 @@ public final class RespawnPolicy {
         return stashConfigured && autoRegear ? Mode.REGEAR : Mode.UNGEARED_AVOID;
     }
 
-    /** May the brain start a fight with a player in this mode (mobs stay allowed in self-defense). */
+    /**
+     * May the brain start a fight with a player in this mode (mobs stay allowed in self-defense).
+     *
+     * <p>GRACE (just respawned) and REGEAR (kit short, stash set) hold back. UNGEARED_AVOID (kit short, nothing to
+     * regear from) used to hold back too, which refused every player fight for anyone without two armor pieces and a
+     * sword/axe/mace, even a fair fight against an equally ungeared player: the brain announced "Retreating - threat
+     * too high" on an EVEN verdict and looped RETREATING/IDLE. With nothing to regear from, the matchup verdict decides.
+     */
     public static boolean mayEngagePlayer(Mode m, boolean cornered) {
-        return m == Mode.NORMAL || cornered;
+        return m == Mode.NORMAL || m == Mode.UNGEARED_AVOID || cornered;
     }
 }

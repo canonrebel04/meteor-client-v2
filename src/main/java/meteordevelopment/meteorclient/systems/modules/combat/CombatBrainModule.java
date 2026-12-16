@@ -2643,6 +2643,18 @@ public class CombatBrainModule extends Module {
         return new RespawnPolicy.Kit(armor, weapon, countTotems(), InvUtils.find(Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE).count(), food);
     }
 
+    /** Why RETREATING/FLEEING was entered, so the chat line doesn't blame threat when the verdict or kit decided. */
+    private String retreatReason() {
+        RespawnPolicy.Mode kit = respawnMode();
+        if (kit != RespawnPolicy.Mode.NORMAL && kit != RespawnPolicy.Mode.UNGEARED_AVOID) {
+            return "holding back from player fights (" + (kit == RespawnPolicy.Mode.GRACE ? "respawn grace" : "kit short, regear first") + ").";
+        }
+        if (verdictFlee.get() && lastMatchup != null) {
+            return "matchup " + lastMatchup.verdict().name() + " (" + lastMatchup.reason() + ").";
+        }
+        return "threat too high.";
+    }
+
     private void enterFlee(MatchupAssessment.Verdict verdict) {
         BrainState want = verdict == MatchupAssessment.Verdict.HOPELESS ? BrainState.FLEEING : BrainState.RETREATING;
         if (isReentryCooldownActive(want)) {
@@ -3028,7 +3040,7 @@ public class CombatBrainModule extends Module {
                 info("Engaging target");
                 break;
             case RETREATING:
-                info("Retreating - threat too high");
+                info("Retreating - " + retreatReason());
                 break;
             case HEALING:
                 info("Healing");
