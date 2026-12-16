@@ -437,6 +437,16 @@ public class CombatBrainModule extends Module {
         .build()
     );
 
+    private final Setting<Double> observedDamageWeight = sgEngagement.add(new DoubleSetting.Builder()
+        .name("observed-damage-weight")
+        .description("How much the damage you actually took in the last 3 s (time-to-death) raises threat. Catches unseen attackers, armour/resistance the model misjudges and environmental damage. 0 = model only.")
+        .defaultValue(1.0)
+        .min(0.0)
+        .max(1.0)
+        .sliderRange(0.0, 1.0)
+        .build()
+    );
+
     private final Setting<Double> crystalThreat = sgEngagement.add(new DoubleSetting.Builder()
         .name("crystal-threat")
         .description("Threat added per nearby end crystal.")
@@ -1183,6 +1193,9 @@ public class CombatBrainModule extends Module {
     private BrainState state = BrainState.IDLE;
     private LivingEntity currentTarget;
     private int tickCounter;
+    private final meteordevelopment.meteorclient.systems.modules.combat.model.ObservedDamage observedDamage = new meteordevelopment.meteorclient.systems.modules.combat.model.ObservedDamage();
+    private @org.jspecify.annotations.Nullable Player observedDamageOwner;
+    private double lastModelThreat, lastObservedThreat;
     private int stateTimer;
     private int followRecalcTimer;
     private CombatFollowController followController;
@@ -1708,6 +1721,7 @@ public class CombatBrainModule extends Module {
         Entity entity = packet.getEntity(mc.level);
         if (entity == mc.player && mc.player != null) {
             lastSelfPopTick = tickCounter;
+            observedDamage.onTotemPop(tickCounter);
             if (telemetryOn.get()) telemetry.event(tickCounter, CombatTelemetry.Kind.NOTE, "popped a totem", 0);
             return;
         }
@@ -1998,6 +2012,11 @@ public class CombatBrainModule extends Module {
     private void tickBrain() {
         tickCounter++;
         trackDeathAndRespawn();
+        if (observedDamageOwner != mc.player || mc.player.isDeadOrDying()) {
+            observedDamage.reset(); // new world, respawn or death: old health baseline is meaningless
+            observedDamageOwner = mc.player.isDeadOrDying() ? null : mc.player;
+        }
+        if (observedDamageOwner != null) observedDamage.sample(tickCounter, mc.player.getHealth() + mc.player.getAbsorptionAmount());
         if (regearController.active()) {
             regearController.tick(regearClickDelay.get(), regearExtras.get(), new RegearPlan.Targets(regearTotems.get(), 8, 32));
             if (regearController.phase() == RegearController.Phase.DONE) {
@@ -3120,7 +3139,12 @@ public class CombatBrainModule extends Module {
             }
         }
 
-        double envThreat = Math.min(1.0, envPressure * 0.8);
+        double modelEnvThreat = Math.min(1.0, envPressure * 0.8);
+        // Observed damage (time-to-death over the last 3 s) can only raise the environment threat: the model predicts
+        // from visible attackers; what we actually lost covers what it can't see or misjudges.
+        double observed = observedDamage.threat(tickCounter, health, totems);
+        lastObservedThreat = observed;
+        double envThreat = Math.max(modelEnvThreat, observed * observedDamageWeight.get());
 
         double coverFactor = 1.0;
         if (coverModifier.get() && terrainGrid != null && terrainGrid.getGridSize() > 0 && mc.level != null) {
@@ -3149,7 +3173,21 @@ public class CombatBrainModule extends Module {
 
         double threat = 1.0 - survivalProb + crystalPressure * crystalThreat.get();
 
-        return Mth.clamp(threat * coverFactor, 0.0, 1.0);
+        double result = Mth.clamp(threat * coverFactor, 0.0, 1.0);
+        lastModelThreat = result;
+        return result;
+    }
+
+    /** One-line threat breakdown for .combat-brain threat. */
+    public String threatSummary() {
+        if (mc.player == null) return "Not in game.";
+        double eff = mc.player.getHealth() + mc.player.getAbsorptionAmount();
+        double ttd = observedDamage.timeToDeath(tickCounter, eff);
+        return String.format(java.util.Locale.ROOT,
+            "threat %.2f (engage < %.2f, flee > %.2f) | observed: %.1f dmg in 3 s, %.1f dps, ttd %s, observed threat %.2f x weight %.2f",
+            lastModelThreat, engageThreshold.get(), fleeThreshold.get(), observedDamage.recent(tickCounter),
+            observedDamage.dps(tickCounter), Double.isInfinite(ttd) ? "inf" : String.format(java.util.Locale.ROOT, "%.1fs", ttd),
+            lastObservedThreat, observedDamageWeight.get());
     }
 
     // --- Module management ---
