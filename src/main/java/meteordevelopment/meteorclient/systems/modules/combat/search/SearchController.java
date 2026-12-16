@@ -62,6 +62,8 @@ public final class SearchController {
     private long lastInputTick = Long.MIN_VALUE / 4;
     private @Nullable Goal ourGoal;
     private long goalSetTick;
+    private double bestGoalDist;
+    private long lastProgressTick;
     private long lastReplanTick;
     private @Nullable String currentKey;
     private double currentScore;
@@ -264,6 +266,7 @@ public final class SearchController {
                 if (!isColumnSafe(gx, gz)) {
                     intel.markFailed(target.key, 5 * 60_000);
                     status = "unsafe goal skipped: " + target.describe();
+                    if (c.announce()) say.accept("Skipping " + target.describe() + ": goal over lava or void.");
                     currentKey = null;
                     return;
                 }
@@ -272,9 +275,10 @@ public final class SearchController {
             status = "pursuing " + target.describe() + String.format(" (%.0fm)", Math.hypot(gx - px, gz - pz));
         }
 
-        if (ourGoal != null && tick - goalSetTick > NO_PROGRESS_TICKS && !isBaritoneBusy()) {
+        if (ourGoal != null && ((tick - goalSetTick > NO_PROGRESS_TICKS && !isBaritoneBusy()) || stalled(tick))) {
             intel.markFailed(target.key, 2 * 60_000);
             status = "no path to " + target.describe();
+            if (c.announce()) say.accept("No progress towards " + target.describe() + "; trying elsewhere for 2 min.");
             currentKey = null;
             releaseGoal();
         }
@@ -349,7 +353,7 @@ public final class SearchController {
             return;
         }
         boolean arrived = Math.hypot(wanderTarget.getX() + 0.5 - mc.player.getX(), wanderTarget.getZ() + 0.5 - mc.player.getZ()) < 3;
-        boolean stuck = tick - goalSetTick > NO_PROGRESS_TICKS && !isBaritoneBusy();
+        boolean stuck = (tick - goalSetTick > NO_PROGRESS_TICKS && !isBaritoneBusy()) || stalled(tick);
         if (arrived || stuck) {
             SearchIntel.get().markExplored(wanderTarget.getX(), wanderTarget.getZ());
             releaseGoal();
@@ -404,7 +408,8 @@ public final class SearchController {
         if (level == null) return false;
         int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
         if (level.dimension() == Level.NETHER) return true; // heightmap hits the bedrock roof; Baritone avoids lava itself
-        if (!level.hasChunk(bx >> 4, bz >> 4)) return true;
+        var chunk = level.getChunkSource().getChunkNow(bx >> 4, bz >> 4);
+        if (chunk == null || chunk.isEmpty()) return true; // not loaded (or the empty placeholder): leave it to Baritone
         int top = level.getHeight(Heightmap.Types.MOTION_BLOCKING, bx, bz);
         if (top <= level.getMinY() + 1) return false; // void column
         var state = level.getBlockState(new BlockPos(bx, top - 1, bz));
@@ -417,6 +422,8 @@ public final class SearchController {
         goalZ = gz;
         goalSetTick = tick;
         double dist = Math.hypot(gx - mc.player.getX(), gz - mc.player.getZ());
+        bestGoalDist = dist;
+        lastProgressTick = tick;
         if (c.useElytra() && dist > 500 && mc.player.isFallFlying()) {
             var elytra = baritone.getElytraProcess();
             if (elytra.isLoaded()) {
@@ -434,6 +441,20 @@ public final class SearchController {
         IBaritone baritone = BaritoneAPI.getProvider().getPrimaryBaritone();
         if (baritone.getCustomGoalProcess().getGoal() == ourGoal) baritone.getPathingBehavior().cancelEverything();
         ourGoal = null;
+    }
+
+    /**
+     * True when we haven't got 2 blocks closer to the goal for {@link #NO_PROGRESS_TICKS}. Catches Baritone "busy"
+     * but going nowhere (bobbing in water, re-planning in place), which the isBaritoneBusy() check alone missed.
+     */
+    private boolean stalled(long tick) {
+        if (mc.player == null) return false;
+        double d = Math.hypot(goalX - mc.player.getX(), goalZ - mc.player.getZ());
+        if (d < bestGoalDist - 2) {
+            bestGoalDist = d;
+            lastProgressTick = tick;
+        }
+        return tick - lastProgressTick > NO_PROGRESS_TICKS;
     }
 
     private static boolean isBaritoneBusy() {

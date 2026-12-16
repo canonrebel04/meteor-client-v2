@@ -208,9 +208,11 @@ public final class LocatorFeed {
     private void onTick(TickEvent.Pre event) {
         var mc = Minecraft.getInstance();
         if (mc.level != level) {
+            // New world or dimension: drop the old tracks but keep queued packets. The server sends the initial
+            // waypoint tracks right after login/respawn, usually before this tick runs; clearing them too lost every
+            // player already online who then didn't move (no resend), so search never saw them after a rejoin.
             level = mc.level;
-            clear();
-            return;
+            tracks.clear();
         }
         if (mc.player == null || mc.level == null) {
             inbox.clear();
@@ -221,6 +223,35 @@ public final class LocatorFeed {
         Raw raw;
         while ((raw = inbox.poll()) != null) apply(raw, mc, dim, now);
         tracks.values().removeIf(t -> t.tier == Tier.HIDDEN && now - t.updatedMs > HIDDEN_KEEP_MS);
+        // The server only resends a waypoint when it changes, so a target standing still would otherwise decay out of
+        // the search intel while its track is still live. Refresh live tracks once a second.
+        if (++ticks % 20 == 0) {
+            SearchIntel intel = SearchIntel.get();
+            for (Track t : tracks.values()) if (t.dimension.equals(dim)) refresh(t, intel);
+        }
+    }
+
+    private int ticks;
+
+    private static void refresh(Track t, SearchIntel intel) {
+        String key = "loc:" + t.id;
+        switch (t.tier) {
+            case EXACT -> {
+                BlockPos e = t.exact;
+                if (e != null) intel.publishPoint(key, SearchIntel.Kind.LOCATOR_EXACT, e.getX() + 0.5, (double) e.getY(), e.getZ() + 0.5, 2, t.id, t.name);
+            }
+            case CHUNK -> {
+                ChunkPos c = t.chunk;
+                if (c != null) intel.publishPoint(key, SearchIntel.Kind.LOCATOR_CHUNK, c.getMiddleBlockX(), null, c.getMiddleBlockZ(), 12, t.id, t.name);
+            }
+            case AZIMUTH -> {
+                intel.publishBearing(key, t.id, t.name, t.obsX, t.obsZ, t.yaw);
+                Triangulator.Fix f = t.fix;
+                if (f != null) intel.publishPoint("locfix:" + t.id, SearchIntel.Kind.LOCATOR_FIX, f.x(), null, f.z(), f.error(), t.id, t.name);
+            }
+            default -> {
+            }
+        }
     }
 
     private void apply(Raw raw, Minecraft mc, String dim, long now) {
@@ -237,12 +268,14 @@ public final class LocatorFeed {
                 t.tier = Tier.EXACT;
                 t.exact = new BlockPos(raw.a, raw.b, raw.c);
                 clearBearings(t);
+                intel.remove("locfix:" + raw.id);
                 intel.publishPoint(key, SearchIntel.Kind.LOCATOR_EXACT, raw.a + 0.5, (double) raw.b, raw.c + 0.5, 2, raw.id, t.name);
             }
             case TYPE_CHUNK -> {
                 t.tier = Tier.CHUNK;
                 t.chunk = new ChunkPos(raw.a, raw.b);
                 clearBearings(t);
+                intel.remove("locfix:" + raw.id);
                 intel.publishPoint(key, SearchIntel.Kind.LOCATOR_CHUNK, t.chunk.getMiddleBlockX(), null, t.chunk.getMiddleBlockZ(), 12, raw.id, t.name);
             }
             case TYPE_AZIMUTH -> {
@@ -258,6 +291,7 @@ public final class LocatorFeed {
             default -> {
                 t.tier = Tier.HIDDEN;
                 clearBearings(t);
+                intel.remove("locfix:" + raw.id);
             }
         }
     }
