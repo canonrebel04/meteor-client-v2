@@ -219,14 +219,18 @@ public class LocatorTracker extends Module {
         strafeTicks++;
         if (t != null && strafeTicks % 10 == 0) LocatorFeed.get().resample(t);
         var process = BaritoneAPI.getProvider().getPrimaryBaritone().getCustomGoalProcess();
-        boolean done = t == null || t.tier != LocatorFeed.Tier.AZIMUTH || strafeTicks > 1200 || process.getGoal() != strafeGoal
-            || (strafeGoal != null && strafeGoal.isInGoal(mc.player.blockPosition()));
-        if (!done) return;
+        String reason = null;
+        if (t == null) reason = "track lost";
+        else if (t.tier != LocatorFeed.Tier.AZIMUTH) reason = "target came within 332 blocks (" + t.tier.name().toLowerCase() + ")";
+        else if (strafeTicks > 1200) reason = "strafe timed out";
+        else if (process.getGoal() != strafeGoal) reason = "strafe goal was replaced or cancelled";
+        else if (strafeGoal != null && strafeGoal.isInGoal(mc.player.blockPosition())) reason = "strafe complete";
+        if (reason == null) return;
         if (t != null) {
             LocatorFeed.get().resample(t);
             Triangulator.Fix f = t.fix;
-            if (f != null) info("(highlight)%s(default) is near (highlight)%.0f %.0f(default) (±%.0f, %d bearings, baseline %.0f).", t.name, f.x(), f.z(), f.error(), f.samples(), f.baseline());
-            else info("Triangulation of %s inconclusive (target moving or baseline too short).", t.name);
+            if (f != null) info("(highlight)%s(default) is near (highlight)%.0f %.0f(default) (±%.0f, %d bearings, baseline %.0f; %s).", t.name, f.x(), f.z(), f.error(), f.samples(), f.baseline(), reason);
+            else info("Triangulation of %s inconclusive (%s; %d bearings). The target may be moving or the baseline too short.", t.name, reason, t.bearingCount());
         }
         stopStrafe(true);
     }

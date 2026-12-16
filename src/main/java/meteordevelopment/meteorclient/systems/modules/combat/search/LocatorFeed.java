@@ -59,7 +59,7 @@ public final class LocatorFeed {
         public volatile long updatedMs;
         public volatile Triangulator.@Nullable Fix fix;
         public volatile String dimension = "";
-        final ArrayDeque<Triangulator.Bearing> bearings = new ArrayDeque<>();
+        final BearingBuffer bearings = new BearingBuffer(MAX_BEARINGS, BEARING_KEEP_MS);
 
         Track(UUID id, String name) {
             this.id = id;
@@ -78,9 +78,7 @@ public final class LocatorFeed {
         }
 
         public int bearingCount() {
-            synchronized (bearings) {
-                return bearings.size();
-            }
+            return bearings.size();
         }
 
         public String describe(double px, double pz) {
@@ -265,30 +263,11 @@ public final class LocatorFeed {
     }
 
     private void addBearing(Track t, double ox, double oz, double yaw, boolean force) {
-        long now = System.currentTimeMillis();
-        synchronized (t.bearings) {
-            t.bearings.removeIf(b -> now - b.timeMs() > BEARING_KEEP_MS);
-            Triangulator.Bearing last = t.bearings.peekLast();
-            if (!force && last != null && Math.hypot(last.ox() - ox, last.oz() - oz) < 4) {
-                // We did not move, so a changed angle means the target moved: replace the last sample.
-                t.bearings.pollLast();
-            }
-            t.bearings.addLast(new Triangulator.Bearing(ox, oz, yaw, now));
-            while (t.bearings.size() > MAX_BEARINGS) t.bearings.pollFirst();
-            Triangulator.Fix f = Triangulator.solve(new ArrayList<>(t.bearings), Triangulator.LOCATOR_QUANTUM_RAD, minBaseline);
-            if (f == null && t.bearings.size() > 2) {
-                // Inconsistent (target moved): keep only the newest two samples and retry.
-                while (t.bearings.size() > 2) t.bearings.pollFirst();
-                f = Triangulator.solve(new ArrayList<>(t.bearings), Triangulator.LOCATOR_QUANTUM_RAD, minBaseline);
-            }
-            t.fix = f;
-        }
+        t.fix = t.bearings.add(ox, oz, yaw, System.currentTimeMillis(), force, minBaseline);
     }
 
     private static void clearBearings(Track t) {
-        synchronized (t.bearings) {
-            t.bearings.clear();
-        }
+        t.bearings.clear();
         t.fix = null;
     }
 

@@ -173,6 +173,7 @@ public class CombatPathManager {
     }
 
     public void stop() {
+        boolean wasActive = this.active;
         this.active = false;
         this.activeGoal = null;
         this.activeCommandType = null;
@@ -180,7 +181,9 @@ public class CombatPathManager {
         this.activeHole = null;
         disableFavoring();
         enableCombatMode(false);
-        baritone.getPathingBehavior().cancelEverything();
+        // Only cancel Baritone if combat pathing owned it: entering SCANNING/IDLE must not kill a goal the player
+        // (or another module, e.g. .locator triangulate) set while there was nothing to fight.
+        if (wasActive) baritone.getPathingBehavior().cancelEverything();
     }
 
     public boolean isActive() {
