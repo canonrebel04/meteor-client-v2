@@ -33,14 +33,14 @@ public class LocatorCommand extends Command {
             return SINGLE_SUCCESS;
         }));
         builder.then(literal("intel").executes(ctx -> intel()));
-        builder.then(literal("goto").then(argument("player", StringArgumentType.word())
+        builder.then(literal("goto").then(argument("player", StringArgumentType.greedyString())
             .suggests((ctx, b) -> SharedSuggestionProvider.suggest(names(), b))
             .executes(ctx -> {
                 LocatorFeed.Track t = track(ctx);
                 if (t != null) info(Modules.get().get(LocatorTracker.class).goTo(t));
                 return SINGLE_SUCCESS;
             })));
-        builder.then(literal("triangulate").then(argument("player", StringArgumentType.word())
+        builder.then(literal("triangulate").then(argument("player", StringArgumentType.greedyString())
             .suggests((ctx, b) -> SharedSuggestionProvider.suggest(names(), b))
             .executes(ctx -> {
                 LocatorFeed.Track t = track(ctx);

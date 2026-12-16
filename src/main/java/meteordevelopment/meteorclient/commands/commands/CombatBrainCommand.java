@@ -22,6 +22,22 @@ public class CombatBrainCommand extends Command {
         super("combat-brain", "Manages the CombatBrain AI system.", "cb", "combatmode");
     }
 
+    private int searchStatus() {
+        CombatBrainModule cb = Modules.get().get(CombatBrainModule.class);
+        if (cb == null) { error("CombatBrain module not found."); return SINGLE_SUCCESS; }
+        for (String line : cb.searchSummary()) info(line);
+        return SINGLE_SUCCESS;
+    }
+
+    private int setSearch(boolean on) {
+        CombatBrainModule cb = Modules.get().get(CombatBrainModule.class);
+        if (cb == null) { error("CombatBrain module not found."); return SINGLE_SUCCESS; }
+        cb.setSearchEnabled(on);
+        info("Search when idle: %s%s", on ? "(highlight)on(default)" : "off",
+            on && !cb.isActive() ? " (Combat Brain itself is off; toggle it with .combat-brain)" : "");
+        return SINGLE_SUCCESS;
+    }
+
     @Override
     public void build(LiteralArgumentBuilder<ClientSuggestionProvider> builder) {
         var presets = literal("preset").executes(_ -> {
@@ -33,6 +49,40 @@ public class CombatBrainCommand extends Command {
             presets.then(literal(name).executes(_ -> applyPreset(preset, name)));
         }
         builder.then(presets);
+
+        // .combat-brain search [on|off|toggle|status|clear|delay <ticks>] - search-when-idle control
+        builder.then(literal("search")
+            .executes(_ -> searchStatus())
+            .then(literal("status").executes(_ -> searchStatus()))
+            .then(literal("on").executes(_ -> setSearch(true)))
+            .then(literal("off").executes(_ -> setSearch(false)))
+            .then(literal("toggle").executes(_ -> {
+                CombatBrainModule cb = Modules.get().get(CombatBrainModule.class);
+                return cb == null ? SINGLE_SUCCESS : setSearch(!cb.isSearchEnabled());
+            }))
+            .then(literal("clear").executes(_ -> {
+                meteordevelopment.meteorclient.systems.modules.combat.search.SearchIntel.get().clear();
+                info("Cleared search intel.");
+                return SINGLE_SUCCESS;
+            }))
+            .then(literal("delay").then(argument("ticks", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0, 6000))
+                .executes(ctx -> {
+                    CombatBrainModule cb = Modules.get().get(CombatBrainModule.class);
+                    if (cb == null) { error("CombatBrain module not found."); return SINGLE_SUCCESS; }
+                    int t = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "ticks");
+                    cb.setSearchStartDelay(t);
+                    info("Search start delay set to %d ticks.", t);
+                    return SINGLE_SUCCESS;
+                })))
+        );
+
+        // .combat-brain threat - current threat and the observed-damage part of it
+        builder.then(literal("threat").executes(_ -> {
+            CombatBrainModule cb = Modules.get().get(CombatBrainModule.class);
+            if (cb == null) { error("CombatBrain module not found."); return SINGLE_SUCCESS; }
+            info(cb.threatSummary());
+            return SINGLE_SUCCESS;
+        }));
 
         builder
             // .combat-brain - toggle module

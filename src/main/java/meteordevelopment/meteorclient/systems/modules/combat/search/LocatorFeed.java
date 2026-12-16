@@ -148,7 +148,12 @@ public final class LocatorFeed {
     }
 
     public @Nullable Track find(String name) {
-        for (Track t : tracks.values()) if (t.name.equalsIgnoreCase(name)) return t;
+        String q = name.startsWith("?") ? UNKNOWN_PREFIX + name.substring(1) : name;
+        for (Track t : tracks.values()) if (t.name.equalsIgnoreCase(q)) return t;
+        // Also accept a UUID or UUID prefix (at least 4 hex chars), for transmitters that aren't on the tab list.
+        String lower = q.toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith(UNKNOWN_PREFIX)) lower = lower.substring(UNKNOWN_PREFIX.length());
+        if (lower.length() >= 4) for (Track t : tracks.values()) if (t.id.toString().startsWith(lower)) return t;
         return null;
     }
 
@@ -224,7 +229,7 @@ public final class LocatorFeed {
         if (mc.player == null) return;
         if (raw.id.equals(mc.player.getUUID())) return;
         Track t = tracks.computeIfAbsent(raw.id, id -> new Track(id, nameOf(mc, id)));
-        if (t.name.startsWith("?")) t.name = nameOf(mc, raw.id);
+        if (t.name.startsWith(UNKNOWN_PREFIX)) t.name = nameOf(mc, raw.id);
         t.dimension = dim;
         t.updatedMs = now;
         SearchIntel intel = SearchIntel.get();
@@ -293,6 +298,11 @@ public final class LocatorFeed {
             PlayerInfo info = conn.getPlayerInfo(id);
             if (info != null) return info.getProfile().name();
         }
-        return "?" + id.toString().substring(0, 8);
+        // Brigadier word arguments only allow [A-Za-z0-9_.+-], so the fallback must be word-safe (a "?" prefix
+        // made ".locator triangulate ?abcd1234" a syntax error).
+        return UNKNOWN_PREFIX + id.toString().substring(0, 8);
     }
+
+    /** Prefix for transmitters whose UUID isn't on the tab list (mobs given waypoint_transmit_range, vanished players). */
+    public static final String UNKNOWN_PREFIX = "id-";
 }

@@ -556,6 +556,7 @@ public class Modules extends System<Modules> {
         add(new ItemESP());
         add(new LightOverlay());
         add(new LogoutSpots());
+        add(new PlayerSightings());
         add(new Marker());
         add(new Nametags());
         add(new NoRender());
