@@ -27,10 +27,23 @@ class WeaponPriorTest {
     @Test
     void remembersStrongestWeaponSeen() {
         WeaponPrior p = new WeaponPrior();
+        p.assume(id, WeaponKind.SWORD, 8.0, 0, 0);
+        WeaponPrior.Weapon w = p.assume(id, WeaponKind.FOOD, 1.0, 0, 0);
+        assertEquals(WeaponKind.SWORD, w.kind());
+        assertEquals(8.0, w.damage());
+    }
+
+    @Test
+    void axeIsNotRatedAboveSwordOfSameTier() {
+        // iron axe 9 dmg at 1.0/s (9/s) vs iron sword 6 at 1.6/s (9.6/s): the sword is the bigger threat
+        WeaponPrior p = new WeaponPrior();
         p.assume(id, WeaponKind.AXE, 9.0, 15, 0);
         WeaponPrior.Weapon w = p.assume(id, WeaponKind.FOOD, 1.0, 15, 0);
-        assertEquals(WeaponKind.AXE, w.kind());
-        assertEquals(9.0, w.damage());
+        assertEquals(WeaponKind.SWORD, w.kind());
+        assertEquals(6.0, w.damage());
+        // a sharpened axe outranks the tier sword
+        p.assume(id, WeaponKind.AXE, 12.0, 15, 0);
+        assertEquals(WeaponKind.AXE, p.assume(id, WeaponKind.FOOD, 1.0, 15, 0).kind());
     }
 
     @Test

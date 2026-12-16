@@ -16,7 +16,7 @@ import java.util.UUID;
  * holding food, a pearl, a golden apple, a block or nothing scored about 1 raw damage, so their DPS came out near
  * 0.15 and the fight looked like a free win; a tick later they swapped to a sword and dealt 6-7 DPS (the Dec 14
  * server death). A hotbar swap is instant, so a player's threat is the best weapon they are known or likely to
- * carry: the strongest one seen in their hand this session, or else a sword matching their armour tier.
+ * carry: the highest-DPS one seen in their hand this session, or else a sword matching their armour tier.
  */
 public final class WeaponPrior {
     public record Weapon(WeaponKind kind, double damage) {}
@@ -34,7 +34,7 @@ public final class WeaponPrior {
     public void observe(UUID id, WeaponKind kind, double damage) {
         if (id == null || !kind.melee()) return;
         Weapon prev = best.get(id);
-        if (prev == null || damage > prev.damage()) best.put(id, new Weapon(kind, damage));
+        if (prev == null || rate(kind, damage) > rate(prev.kind(), prev.damage())) best.put(id, new Weapon(kind, damage));
     }
 
     /**
@@ -45,9 +45,17 @@ public final class WeaponPrior {
         observe(id, heldKind, heldDamage);
         Weapon w = tierSword(armor, toughness);
         Weapon seen = id == null ? null : best.get(id);
-        if (seen != null && seen.damage() >= w.damage()) w = seen;
-        if (heldKind.melee() && heldDamage >= w.damage()) w = new Weapon(heldKind, heldDamage);
+        if (seen != null && rate(seen.kind(), seen.damage()) >= rate(w.kind(), w.damage())) w = seen;
+        if (heldKind.melee() && rate(heldKind, heldDamage) >= rate(w.kind(), w.damage())) w = new Weapon(heldKind, heldDamage);
         return w;
+    }
+
+    /**
+     * Damage per second at full cooldown: an axe hits harder than a sword but swings slower, so a 9-damage axe
+     * (9/s) is not a bigger threat than a 6-damage sword (9.6/s). Ranking by raw hit damage over-rated axe users.
+     */
+    static double rate(WeaponKind kind, double damage) {
+        return damage * ThreatModel.defaultAttacksPerSecond(kind);
     }
 
     public void clear() {
